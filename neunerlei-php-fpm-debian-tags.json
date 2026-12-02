@@ -3,8 +3,9 @@
   "imageName": "neunerlei/php (fpm-debian)",
   "deprecated": true,
   "maintainedTags": [
-    "8.5-fpm-debian",
-    "8.4-fpm-debian"
+    "8.5-fpm-debian"
   ],
-  "availableTags": []
+  "availableTags": [
+    "8.4-fpm-debian"
+  ]
 }

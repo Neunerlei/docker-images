@@ -69,6 +69,8 @@ If a new version introduces a **breaking change**, you simply need to:
 2.  Make the necessary fixes inside the new `src/nginx/1.29` directory.
 3.  Commit the change. The pipeline will automatically pick up and use this new directory for all future `1.29.x` builds.
 
+Image types with several versions keep the files all versions share in `src/<image>/_common` and only the differences in the version directories (`php-nginx` works this way today). For those, the new directory starts with a copy of the previous version's `Dockerfile` alone, and you add only the files that have to differ — see [Shared Layer per Image Type](docs/contributing.md#11-shared-layer-per-image-type-srcimage_common).
+
 ## Local Build Process
 
 For development and testing, you can also build the images locally using the `bin/build.sh` script to build images.

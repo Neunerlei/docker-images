@@ -95,7 +95,9 @@ This image is configured almost entirely through environment variables. This all
 | **Python Worker Mode**        |                                                                                                                                                                                       |                                      |
 | `PYTHON_WORKER_COMMAND`       | The command to execute in worker mode. **Setting this enables worker mode.**                                                                                                          |                                      |
 | `PYTHON_WORKER_PROCESS_COUNT` | The number of worker processes to run (`numprocs` in Supervisor).                                                                                                                     | `1`                                  |
-| `PYTHON_WORKER_STOP_WAIT_SECS`| The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor).                                               | `10`                                 |
+| `PYTHON_WORKER_STOP_WAIT_SECS`| The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor). Doubles as the grace period for lifetime recycling.               | `10`                                 |
+| `PYTHON_WORKER_MAX_LIFETIME`  | Recycle the worker after this many minutes to return memory the native allocators keep hoarding; `0` disables (the wrapper exec-passes through, nothing changes). Identical across all images with a worker mode. See [Worker Lifetime Recycling](#worker-lifetime-recycling). | `0` |
+| `PYTHON_WORKER_MAX_LIFETIME_JITTER` | Random extra minutes (0–N) added to the budget so `PYTHON_WORKER_PROCESS_COUNT > 1` workers don't recycle in lockstep.                                                                  | `0`                                 |
 
 ### ENVIRONMENT, `APP_ENV`, and `FLASK_ENV` Derivation
 
@@ -189,6 +191,12 @@ services:
 
 > **Note:** Because the venv's `python` and `pip` are on the `PATH`, you can reference them directly in your worker commands without specifying the full `/opt/venv/bin/python` path.
 
+### Worker Lifetime Recycling
+
+`PYTHON_WORKER_MAX_LIFETIME` (minutes, `0` = off) recycles the worker after a budget plus a random `PYTHON_WORKER_MAX_LIFETIME_JITTER` spread — the memory-ratchet escape hatch for workers on native libraries. The safety criterion, the blunt-backstop caveat and the example live in the shared documentation (this feature is identical across all images with a worker mode).
+
+See [Worker lifetime recycling](./common.md#worker-lifetime-recycling) in the shared documentation for when recycling is safe, the shutdown ladder and the multi-process example.
+
 ### Automatic Container Restart on Fatal Failures
 
 All services run under Supervisor; a process reaching `FATAL` exits the whole container so a dead worker never hides inside a healthy-looking container.
@@ -210,6 +218,12 @@ The following helper commands are available inside every container at runtime.
 `reload-supervisor` applies changed configs without a container restart.
 
 See [Utility Commands](./common.md#utility-commands) in the shared documentation.
+
+### `limit-worker-lifetime`
+
+`limit-worker-lifetime [--lifetime MINUTES] [--jitter MINUTES] [--grace SECONDS] -- <command>` runs `<command>` and recycles it once the lifetime budget expires. With `--lifetime 0` (the default in worker mode) it replaces itself with the command — no wrapper process, no difference. Worker mode calls it automatically; custom Supervisor programs can call it directly.
+
+See [Worker lifetime recycling](./common.md#worker-lifetime-recycling) in the shared documentation.
 
 ## Advanced Customization: Templating and Overrides
 

@@ -97,6 +97,8 @@
  - Exporting variable: PHP_URL="<NL-TEST-UPSTREAM>"
  - Exporting variable: PHP_VERSION="<NL-TEST-UPSTREAM>"
  - Exporting variable: PHP_WORKER_COMMAND="php -r 'echo "WORKER-ARGV-OK HOME=", getenv("HOME") === false ? "(unset)" : getenv("HOME"), "\n"; while (true) { sleep(1); }'"
+ - Exporting variable: PHP_WORKER_MAX_LIFETIME="0"
+ - Exporting variable: PHP_WORKER_MAX_LIFETIME_JITTER="0"
  - Exporting variable: PHP_WORKER_PROCESS_COUNT="1"
  - Exporting variable: PHP_WORKER_STOP_WAIT_SECS="10"
  - Not exporting variable: PROXY_GHOST_BASIC_AUTH (clear-text basic auth credentials — used only to generate the password files during boot; intentionally not exported to later RUN steps or exec shells)
@@ -104,6 +106,9 @@
  - Exporting variable: SSL_CERTS_DIR="/etc/ssl/certs"
  - Exporting variable: SUPERVISOR_DIR="/etc/supervisor"
  - Exporting variable: TZ="UTC"
+ - Exporting variable: WORKER_MAX_LIFETIME="0"
+ - Exporting variable: WORKER_MAX_LIFETIME_JITTER="0"
+ - Exporting variable: WORKER_STOP_WAIT_SECS="10"
 [ENTRYPOINT.user-setup] User and group ID not set, skipping user configuration.
 [ENTRYPOINT.user-permissions] Setting ownership on application directories...
 [UTIL.user-owned-dir] Setting ownership of /run to user 'www-data'

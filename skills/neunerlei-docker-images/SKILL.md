@@ -203,6 +203,8 @@ environment:
   - PHP_WORKER_STOP_WAIT_SECS=90
 ```
 
+Worker lifetime recycling (all images with a worker mode): `<RUNTIME>_WORKER_MAX_LIFETIME` (minutes, `0` = off) wraps the worker command in `/container/bin/limit-worker-lifetime` — on expiry SIGTERM, then SIGKILL after `*_WORKER_STOP_WAIT_SECS`, exit 0 so Supervisor restarts a fresh worker; jitter (`_JITTER`, random extra minutes) de-syncs `PROCESS_COUNT > 1` pools. Safe only when durable state lives outside the process and interrupted work is retried externally (queue broker, Temporal) — full criterion and example in `docs/common.md` → "Worker lifetime recycling". Framework workers with an in-app knob (Laravel `queue:work --max-time`) should keep using it.
+
 ## Bash wrapper (env in `docker exec`)
 
 Entrypoint-exported vars are normally invisible to `docker exec` sessions. Build moves `/bin/bash` → `/bin/_bash` and installs a wrapper that sources `/container/work/container-vars.sh` first (`/bin/sh` symlinks to it too). Result: `docker exec my-container bash` sees `DOCKER_SERVICE_ABS_PATH` etc. Other shells (zsh) must source that file in their rc. Runtime CLIs are env-wrapped the same way (`php`; `python`/`pip`; `node` — see references); prefix `_` accesses originals.
@@ -232,7 +234,7 @@ Hooks can target the build phase only: `01-migrations.mode-build.sh`.
 
 ## Utility commands
 
-Anything in `$CONTAINER_BIN_DIR` (`/container/bin`, prepended to `PATH`) is callable as a shell command — works on read-only filesystems, no Dockerfile changes. kebab-case names, no extension. Ships `reload-supervisor`, `supervisor-crash-on-fatal`; images add their own (see references).
+Anything in `$CONTAINER_BIN_DIR` (`/container/bin`, prepended to `PATH`) is callable as a shell command — works on read-only filesystems, no Dockerfile changes. kebab-case names, no extension. Ships `reload-supervisor`, `supervisor-crash-on-fatal`, `limit-worker-lifetime` (worker recycling, see [Supervisor & fatal failures](#supervisor--fatal-failures)); images add their own (see references).
 
 ## Migration notes (behavior changes)
 
@@ -259,7 +261,7 @@ Breaking or behavior-changing releases are documented in `docs/migration/`, one 
 
 The skill documents how to *use* the images. Repo-internal information stays out of the skill and lives in the human-facing docs:
 
-- Architecture and extension guides — the two-layer model (`src/_common/v1/` + image layers), installer/template registries, Dockerfile patterns, the automated build engine, adding a new base image: `docs/contributing.md`.
+- Architecture and extension guides — the layered model (`src/_common/v1/`, the per-image-type `_common`, version layers), installer/template registries, Dockerfile patterns, the automated build engine, adding a new base image: `docs/contributing.md`.
 - The three-tier test suite (unit, golden, integration) — tiers, flags (`--only-image`, `--image <name>=<ref>`, `--label`, `--no-cache`), scenario anatomy, CI wiring: `docs/test.md`.
 
 Image behavior is mirrored between this skill and `docs/common.md` + `docs/<image>.md`; when image behavior changes, update both. Behavior changes across releases are listed under [Migration notes](#migration-notes-behavior-changes) above.

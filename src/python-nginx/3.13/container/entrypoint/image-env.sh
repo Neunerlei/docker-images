@@ -9,9 +9,10 @@
 #                         mode-*/feat-* markers filter them)
 #   image_env_defaults()  after EVERY derive pass (three times — must be
 #                         idempotent; every default goes through default_var)
-#   image_env_validate()  once, on the final values (not used by this image —
-#                         the gunicorn validation lives in step 018-python.sh,
-#                         which runs after the orchestrator)
+#   image_env_validate()  once, on the final values. The worker lifetime
+#                         recycling knobs are validated here (after all env
+#                         files loaded) via the shared helper; the gunicorn
+#                         validation still lives in step 018-python.sh.
 
 # CONTAINER_MODE and features. Mode and features can NOT be changed from
 # custom env files (PYTHON_WORKER_COMMAND in a .env has no effect) — that is
@@ -57,6 +58,25 @@ image_env_defaults() {
     default_var GUNICORN_MAX_REQUESTS "0"
     default_var GUNICORN_MAX_REQUESTS_JITTER "0"
 
+    # Worker lifetime recycling (opt-in, default off; shared feature, see
+    # util.d/validate-worker-lifetime.sh and bin/limit-worker-lifetime).
+    # Minutes; 0 keeps the wrapper in its exec pass-through — no wrapper
+    # process, nothing observable changes. The grace period is deliberately
+    # NOT a new variable: it reuses PYTHON_WORKER_STOP_WAIT_SECS, the same
+    # budget supervisor's stopwaitsecs uses.
+    default_var PYTHON_WORKER_MAX_LIFETIME "0"
+    default_var PYTHON_WORKER_MAX_LIFETIME_JITTER "0"
+
+    # Generic internal view of the worker-recycling knobs (read-only,
+    # CONTAINER_MODE-style): the worker-mode supervisor template and
+    # bin/limit-worker-lifetime consume the generic names, so every image
+    # renders the identical command line. Plain idempotent exports
+    # recomputed on every pass — a namespaced value from a custom env file
+    # propagates, a value set directly on the generic is always overwritten.
+    export WORKER_MAX_LIFETIME="${PYTHON_WORKER_MAX_LIFETIME}"
+    export WORKER_MAX_LIFETIME_JITTER="${PYTHON_WORKER_MAX_LIFETIME_JITTER}"
+    export WORKER_STOP_WAIT_SECS="${PYTHON_WORKER_STOP_WAIT_SECS}"
+
     # Define the path to the Gunicorn socket (constant, idempotent re-export)
     export GUNICORN_SOCKET="/run/gunicorn.sock"
 
@@ -79,4 +99,14 @@ image_env_defaults() {
     else
         default_var APP_DEBUG "0"
     fi
+}
+
+# Checks that only make sense on the FINAL values. This runs at the end of the
+# environment orchestrator, after every custom env file was loaded — a bad
+# PYTHON_WORKER_MAX_LIFETIME from /container/custom/env/*.env is caught here
+# just like one from the container environment. The lifetime validation lives
+# in the shared util.d/validate-worker-lifetime.sh (one home for the shape and
+# the 9-digit cap; the error message still names this runtime's variable).
+image_env_validate() {
+    validate_worker_lifetime_vars PYTHON
 }

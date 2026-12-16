@@ -237,7 +237,18 @@ s/NOTICE: fpm is running, pid [0-9][0-9]*/NOTICE: fpm is running, pid <NL-TEST-P
 # and the deterministic request SET (readiness poll + http-probes) stay.
 s/^- -  [0-9][0-9]\/[A-Za-z][A-Za-z][A-Za-z]\/[0-9][0-9][0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9] [+-][0-9][0-9][0-9][0-9] /- -  [<NL-TEST-TIMESTAMP>] /
 
-# --- Ordering of inherently unordered output -------------------------------------
+# --- Worker lifetime recycling draw (python-nginx) ---------------------------------
+# bin/limit-worker-lifetime logs its armed budget when a worker lifetime is
+# configured: "[limit-worker-lifetime] armed: recycling in 1487 minutes
+# (lifetime 1440, jitter draw 47)". The total and the draw are RANDOM per
+# boot — that is their purpose (desynchronizing PROCESS_COUNT>1 workers that
+# share a start time, like gunicorn's max_requests_jitter). Both numbers are
+# normalized; the lifetime input and the line's presence stay visible, so a
+# change to the wrapper's log format still diffs. The jitter MECHANISM (two
+# procs, differing draws, budget within lifetime..lifetime+jitter) is
+# asserted live in Tier 3 (worker-lifetime scenario), never via golden bytes.
+s/limit-worker-lifetime\] armed: recycling in [0-9][0-9]* minutes (\(lifetime [0-9][0-9]*,\) jitter draw [0-9][0-9]*)/limit-worker-lifetime] armed: recycling in <NL-TEST-LIFETIME-DRAW> minutes (\1 jitter draw <NL-TEST-LIFETIME-DRAW>)/
+
 # NOT handled here on purpose: unordered output (the container-vars snapshot,
 # find listings, checksum lists, supervisor conf.d files) is SORTED at its
 # source in lib/probe.sh before it is written ("sort before writing", plan

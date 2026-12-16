@@ -59,7 +59,9 @@ my-app-worker:
 | `PHP_PROD_DEBUG` | `false` | `true` relaxes all `PHP_PROD_*` for debugging (see below). |
 | `PHP_WORKER_COMMAND` | (unset) | **Setting this enables worker mode.** |
 | `PHP_WORKER_PROCESS_COUNT` | `1` | Supervisor `numprocs`. |
-| `PHP_WORKER_STOP_WAIT_SECS` | `10` | Supervisor `stopwaitsecs`; needs `stop_grace_period` above it. |
+| `PHP_WORKER_STOP_WAIT_SECS` | `10` | Supervisor `stopwaitsecs`; needs `stop_grace_period` above it. Doubles as the recycling grace period (new on PHP 7.4, which previously hardwired the default). |
+| `PHP_WORKER_MAX_LIFETIME` | `0` | Recycle the worker after N minutes (memory hoarding); 0 = off, the wrapper exec-passes through. Safe only when durable state lives outside the process and interrupted work is retried externally — docs/common.md "Worker lifetime recycling". Laravel `queue:work --max-time` is the in-app equivalent. |
+| `PHP_WORKER_MAX_LIFETIME_JITTER` | `0` | Random extra minutes (0–N) added to the budget; use with PROCESS_COUNT > 1 so workers don't recycle in lockstep. |
 | `PHP_FPM_MAX_CHILDREN` | `20` | `pm.max_children`. |
 | `PHP_FPM_START_SERVERS` | `2` | `pm.start_servers`. |
 | `PHP_FPM_MIN_SPARE_SERVERS` | `1` | `pm.min_spare_servers`. |

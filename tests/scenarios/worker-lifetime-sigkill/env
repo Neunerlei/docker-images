@@ -1,0 +1,26 @@
+# The stubborn workers: SIGTERM ignored, heartbeat every second. They cannot
+# be stopped politely — the wrapper's grace timer is the only way out, which
+# is exactly what this scenario observes.
+#
+# The small *_WORKER_STOP_WAIT_SECS (= the wrapper's --grace default AND
+# supervisor's stopwaitsecs) makes the force-kill moment early and
+# deterministic.
+#
+# Synthetic throwaway values throughout; nothing here is a credential.
+
+PYTHON_WORKER_COMMAND=python -u -c 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); f = open("/tmp/nl-worker-heartbeat.log", "a", 1); [(f.write(str(time.time()) + "\n"), time.sleep(1)) for _ in iter(int, 1)]'
+
+PHP_WORKER_COMMAND=php -r 'pcntl_signal(SIGTERM, SIG_IGN); $f = fopen("/tmp/nl-worker-heartbeat.log", "a"); while (true) { fwrite($f, microtime(true) . "\n"); sleep(1); }'
+
+NODE_WORKER_COMMAND=node -e 'const fs = require("fs"); process.on("SIGTERM", () => {}); setInterval(() => fs.appendFileSync("/tmp/nl-worker-heartbeat.log", Date.now() / 1000 + "\n"), 1000);'
+
+PYTHON_WORKER_MAX_LIFETIME=1
+PYTHON_WORKER_MAX_LIFETIME_JITTER=0
+PHP_WORKER_MAX_LIFETIME=1
+PHP_WORKER_MAX_LIFETIME_JITTER=0
+NODE_WORKER_MAX_LIFETIME=1
+NODE_WORKER_MAX_LIFETIME_JITTER=0
+
+PYTHON_WORKER_STOP_WAIT_SECS=5
+PHP_WORKER_STOP_WAIT_SECS=5
+NODE_WORKER_STOP_WAIT_SECS=5

@@ -112,7 +112,9 @@ This image is configured almost entirely through environment variables. This all
 | **PHP Worker Mode**                    |                                                                                                                                                                                       |                                      |
 | `PHP_WORKER_COMMAND`                   | The command to execute in worker mode. **Setting this enables worker mode.**                                                                                                          | (unset)                              |
 | `PHP_WORKER_PROCESS_COUNT`             | The number of worker processes to run (`numprocs` in Supervisor).                                                                                                                     | `1`                                  |
-| `PHP_WORKER_STOP_WAIT_SECS`            | The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor).                                               | `10`                                 |
+| `PHP_WORKER_STOP_WAIT_SECS`            | The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor). Doubles as the recycling grace period. On PHP 7.4 this variable is new — it now behaves like 8.2+. | `10` |
+| `PHP_WORKER_MAX_LIFETIME`              | Recycle the worker after this many minutes to return memory the native allocators keep hoarding; `0` disables (the wrapper exec-passes through, nothing changes). Identical across all images with a worker mode. See [Worker lifetime recycling](./common.md#worker-lifetime-recycling). | `0` |
+| `PHP_WORKER_MAX_LIFETIME_JITTER`       | Random extra minutes (0–N) added to the budget so `PHP_WORKER_PROCESS_COUNT > 1` workers don't recycle in lockstep.                                                                    | `0`                                  |
 | **PHP-FPM**                            |                                                                                                                                                                                       |                                      |
 | `PHP_FPM_MAX_CHILDREN`                 | `pm.max_children`                                                                                                                                                                     | `20`                                 |
 | `PHP_FPM_START_SERVERS`                | `pm.start_servers`                                                                                                                                                                    | `2`                                  |
@@ -148,7 +150,7 @@ Similarly, `APP_DEBUG` is derived from `ENVIRONMENT` and `PHP_PROD_DEBUG`.
 
 ### A word on `PHP_PROD_DEBUG`
 
-The `PHP_PROD_DEBUG` variable is a special override for production environments. By default, the [x.php.prod.ini](../src/php-nginx/8.2/container/templates/php/x.php.prod.ini) configuration is optimized for security and performance, which means error display is turned off and opcache is locked down. While good for security and performance, this can make debugging difficult.
+The `PHP_PROD_DEBUG` variable is a special override for production environments. By default, the [x.php.prod.ini](../src/php-nginx/_common/container/templates/php/x.php.prod.ini) configuration is optimized for security and performance, which means error display is turned off and opcache is locked down. While good for security and performance, this can make debugging difficult.
 For this reason, if you set `PHP_PROD_DEBUG=true`, the entrypoint script will relax several of these settings to make debugging easier, while still keeping the overall production optimizations in place. This is especially useful when you need to troubleshoot issues in a production-like environment without fully switching to a development setup.
 
 When you enable it, it modifies the php.ini:
@@ -227,6 +229,12 @@ services:
       # This simple loop will be managed and kept alive by Supervisor
       - PHP_WORKER_COMMAND=while true; do php /var/www/html/my_task.php; sleep 300; done
 ```
+
+### Worker Lifetime Recycling
+
+`PHP_WORKER_MAX_LIFETIME` (minutes, `0` = off) recycles the worker after a budget plus a random `PHP_WORKER_MAX_LIFETIME_JITTER` spread — the memory-ratchet escape hatch for long-running workers on native extensions. Laravel note: `queue:work` has its own `--max-time` and knows its job boundaries — prefer the in-app knob when your framework provides one.
+
+The safety criterion, the shutdown ladder and the multi-process example live in the shared documentation: see [Worker lifetime recycling](./common.md#worker-lifetime-recycling).
 
 ### Automatic Container Restart on Fatal Failures
 

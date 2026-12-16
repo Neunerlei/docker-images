@@ -94,11 +94,16 @@
  - Exporting variable: PHP_URL="<NL-TEST-UPSTREAM>"
  - Exporting variable: PHP_VERSION="<NL-TEST-UPSTREAM>"
  - Exporting variable: PHP_WORKER_COMMAND="php -r 'while (true) { sleep(1); }'"
+ - Exporting variable: PHP_WORKER_MAX_LIFETIME="0"
+ - Exporting variable: PHP_WORKER_MAX_LIFETIME_JITTER="0"
  - Exporting variable: PHP_WORKER_PROCESS_COUNT="1"
  - Exporting variable: PHP_WORKER_STOP_WAIT_SECS="10"
  - Exporting variable: SSL_CERTS_DIR="/etc/ssl/certs"
  - Exporting variable: SUPERVISOR_DIR="/etc/supervisor"
  - Exporting variable: TZ="UTC"
+ - Exporting variable: WORKER_MAX_LIFETIME="0"
+ - Exporting variable: WORKER_MAX_LIFETIME_JITTER="0"
+ - Exporting variable: WORKER_STOP_WAIT_SECS="10"
 [ENTRYPOINT.user-setup] User and group ID not set, skipping user configuration.
 [ENTRYPOINT.user-permissions] Setting ownership on application directories...
 [UTIL.user-owned-dir] Setting ownership of /run to user 'www-data'

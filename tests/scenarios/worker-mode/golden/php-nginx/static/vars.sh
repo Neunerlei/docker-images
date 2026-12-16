@@ -77,9 +77,14 @@ export PHP_UPLOAD_MAX_FILESIZE=100M
 export PHP_URL=<NL-TEST-UPSTREAM>
 export PHP_VERSION=<NL-TEST-UPSTREAM>
 export PHP_WORKER_COMMAND=php\ -r\ \'echo\ \"WORKER-ARGV-OK\ HOME=\"\,\ getenv\(\"HOME\"\)\ ===\ false\ \?\ \"\(unset\)\"\ :\ getenv\(\"HOME\"\)\,\ \"\\n\"\;\ while\ \(true\)\ \{\ sleep\(1\)\;\ \}\'
+export PHP_WORKER_MAX_LIFETIME=0
+export PHP_WORKER_MAX_LIFETIME_JITTER=0
 export PHP_WORKER_PROCESS_COUNT=1
 export PHP_WORKER_STOP_WAIT_SECS=10
 export PYTHON_WORKER_COMMAND=python\ -u\ -c\ \'import\ os\,\ time\;\ print\(\"WORKER-ARGV-OK\ HOME=\"\,\ os.environ.get\(\"HOME\"\,\ \"\(unset\)\"\)\)\;\ \[time.sleep\(1\)\ for\ _\ in\ iter\(int\,\ 1\)\]\'
 export SSL_CERTS_DIR=/etc/ssl/certs
 export SUPERVISOR_DIR=/etc/supervisor
 export TZ=UTC
+export WORKER_MAX_LIFETIME=0
+export WORKER_MAX_LIFETIME_JITTER=0
+export WORKER_STOP_WAIT_SECS=10

@@ -2,8 +2,13 @@
 #
 # It is the test-suite counterpart of build-engine.yml — one reusable engine,
 # one thin caller per image — but strictly READ-ONLY on the registry side:
-# images are built under nl-test/* tags and never pushed, and no Docker Hub
-# credentials are involved.
+# images are built under nl-test/* tags and never pushed. The Docker Hub
+# login below only authenticates PULLS (the buildkit builder image booted
+# by setup-buildx-action, and the source image pulled by the build):
+# anonymous pulls are rate-limited per IP, GitHub-hosted runners share
+# egress IPs with the whole platform, and an exhausted limit makes the
+# builder boot fail with "authentication required"
+# (docker/setup-buildx-action#358).
 #
 # The exact SOURCE_IMAGE tag (e.g. "library/python:3.13.8-slim-trixie") is
 # resolved by calling the release tooling itself
@@ -51,6 +56,11 @@ on:
         description: Number of version segments used when discovering source tags (see build-engine.yml)
         type: string
         default: '3'
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_PASSWORD:
+        required: true
 
 permissions:
   contents: read
@@ -62,6 +72,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
 
       # Node.js + the release tooling's node modules — the same setup the
       # publish pipeline uses, because the source resolution below RUNS it.

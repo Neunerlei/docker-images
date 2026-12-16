@@ -28,3 +28,6 @@ jobs:
       # mechanism the publish pipeline uses for its patch-precision builds.
       source-image-version: '3.13'
       version-precision: '3'
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}

@@ -31,3 +31,6 @@ jobs:
       source-image-os: 'trixie'
       source-image-version: '1.29'
       version-precision: '2'
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}

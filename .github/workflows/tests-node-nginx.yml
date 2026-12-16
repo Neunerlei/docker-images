@@ -25,3 +25,6 @@ jobs:
       # Newest version directory under src/node-nginx/ (see tests-php-nginx.yml)
       source-image-version: '24'
       version-precision: '1'
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}

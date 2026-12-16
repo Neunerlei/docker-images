@@ -27,3 +27,6 @@ jobs:
       # source tag, e.g. library/php:8.2-fpm-trixie)
       source-image-version: '8.2'
       version-precision: '2'
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}

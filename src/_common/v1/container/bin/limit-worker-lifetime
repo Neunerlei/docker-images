@@ -1,0 +1,303 @@
+#!/bin/bash
+# limit-worker-lifetime — opt-in, timer-triggered recycling for supervised
+# worker processes.
+#
+# WHY IT EXISTS: long-running Python workers built on native libraries
+# (onnxruntime, tesseract, numpy, lxml, ...) ratchet their RSS up to the
+# historical peak working set and never give it back: the garbage collector
+# frees the objects, but the native allocators keep the freed pages cached in
+# their arenas. A process exit is the only reliable way to return that memory.
+# Web mode has had the answer since the gunicorn longevity knobs
+# (GUNICORN_MAX_REQUESTS); worker mode gets the same opt-in escape hatch as a
+# time budget. (Web mode never shows the problem: PHP-FPM/gunicorn workers are
+# recycled per request or per request-count already.)
+#
+# WHEN RECYCLING IS SAFE — a criterion, not a presumption: a timer-triggered
+# kill is only safe for workers whose durable state lives OUTSIDE the process
+# and whose interrupted work is retried by an external system (a queue broker
+# with retries, Temporal, a scheduler that re-runs jobs). Workers that hold
+# state in memory must NOT enable it. Documented in docs/common.md,
+# "Worker lifetime recycling".
+#
+# Usage:
+#   limit-worker-lifetime [--lifetime MINUTES] [--jitter MINUTES]
+#                         [--grace SECONDS] -- <command> [args...]
+#
+# Behavior:
+#   --lifetime missing or 0 → exec "$@": the wrapper REPLACES itself with the
+#                             command. Identical PID tree, identical signal
+#                             handling — a boot without the budget is
+#                             byte-identical to the pre-wrapper world, so the
+#                             default needs no migration note. The pass-through
+#                             deliberately does NOT even look at --grace's
+#                             default (WORKER_STOP_WAIT_SECS): a value
+#                             supervisor itself accepts must not break it.
+#   --lifetime N > 0        → run the command as a child and manage it:
+#     - arm a timer for N + random(0..jitter) minutes. The jitter desyncs
+#       PROCESS_COUNT > 1 workers that share a start time — same purpose as
+#       gunicorn's max_requests_jitter.
+#     - on expiry: log one line to stdout (supervisor captures it), SIGTERM
+#       the child, wait --grace seconds, SIGKILL if it is still alive, then
+#       exit 0 so supervisor's existing autorestart=true starts a fresh
+#       worker. Exit 0 is what separates a recycle from a crash restart in
+#       the supervisor log.
+#     - SIGTERM/SIGINT aimed at THIS wrapper (docker stop, supervisorctl
+#       restart) are forwarded to the child the moment they arrive — the
+#       graceful-shutdown semantics of *_WORKER_STOP_WAIT_SECS must survive
+#       a process sitting between supervisor and the command.
+#     - a child that exits on its own propagates its exit code unchanged:
+#       crash-restart (and the FATAL container takedown) behave exactly as
+#       they did without the wrapper. A crash and a timer expiry landing in
+#       the same instant resolve in the CHILD's favor (crash semantics).
+#
+#   --grace defaults to WORKER_STOP_WAIT_SECS from the environment (the
+#   generic, read-only view each image derives from its
+#   <RUNTIME>_WORKER_STOP_WAIT_SECS — the same budget supervisor's
+#   stopwaitsecs uses), fallback 10. There is deliberately no third timeout
+#   variable.
+#
+# Why the child runs via `setpriv --pdeathsig KILL`: supervisor's stop path
+# and this wrapper's grace timer run on the SAME budget (stopwaitsecs), so
+# for a TERM-ignoring child supervisor's SIGKILL can hit the WRAPPER first —
+# without pdeathsig the child would survive its own parent, keep its RSS, and
+# run next to the fresh worker supervisor starts (the opposite of what this
+# feature is for). The kernel-level parent-death signal covers EVERY way the
+# wrapper can die (supervisor's KILL, OOM, a crash) and fires only while the
+# child is actually still alive. The timer and the grace sleep are pdeathsig'd
+# the same way: a wrapper death that skips the cleanup loop must not leave a
+# 24h timer sleep behind either.
+#
+# Why `set -m` (job control): a non-interactive bash starts background jobs
+# with SIGINT and SIGQUIT IGNORED (terminal semantics for `cmd &`) — and a
+# signal ignored on subshell entry cannot be reset, not even with `trap -`.
+# A managed Python worker would silently lose KeyboardInterrupt. With job
+# control, async jobs keep the default dispositions; the `trap -` in the
+# exec chain is belt-and-braces. Job-status notifications bash prints while
+# reaping killed jobs are the same stderr noise class the wrapper produces
+# without set -m, and never reach a golden (the live-golden scenario kills
+# nothing).
+#
+# Signal scope: the pdeathsig covers the direct child; a command that spawns
+# its own children keeps them alive across a forced kill — the same
+# children-of-the-child orphans today's supervisor SIGKILL leaves behind
+# (supervisor without stopasgroup/killasgroup has exactly the same caveat).
+#
+# Pure bash + setpriv (util-linux), no other dependencies, no state on disk —
+# works on read-only filesystems. Reusable outside worker mode: any custom
+# supervisor program can call it directly, e.g.
+#   [program:temporal-worker]
+#   command=gosu www-data limit-worker-lifetime --lifetime 1440 --jitter 60 -- python task.py
+
+set -u
+
+lifetime="0"
+jitter="0"
+grace="${WORKER_STOP_WAIT_SECS:-10}"
+
+usage() {
+    echo "[limit-worker-lifetime] Usage: limit-worker-lifetime [--lifetime MINUTES] [--jitter MINUTES] [--grace SECONDS] -- <command> [args...]" >&2
+}
+
+die_usage() {
+    usage
+    echo "[limit-worker-lifetime] Error: $1" >&2
+    exit 2
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --lifetime|--jitter|--grace)
+            if [ $# -lt 2 ]; then
+                die_usage "'$1' needs a value."
+            fi
+            case "$1" in
+                --lifetime) lifetime="${2}" ;;
+                --jitter)   jitter="${2}" ;;
+                --grace)    grace="${2}" ;;
+            esac
+            shift 2
+            ;;
+        --)         shift; break ;;
+        *)          die_usage "unknown argument '${1}'." ;;
+    esac
+done
+
+# Own-input guards: same shape as the entrypoint's numeric validation. The
+# environment pipeline already rejects bad <RUNTIME>_WORKER_MAX_LIFETIME*
+# values at boot; this script is also a standalone CLI for custom supervisor
+# programs, so it validates what it is handed too. Bash arithmetic is
+# dangerously lenient — "08" parses as octal, and values beyond 9 digits
+# overflow the (lifetime + draw) * 60 budget computation — so the cap is part
+# of the contract, not style. Lifetime and jitter are validated HERE because
+# they decide the pass-through; grace is validated below, AFTER the
+# pass-through, on purpose.
+for _value in "${lifetime}" "${jitter}"; do
+    if ! [[ "${_value}" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+        die_usage "--lifetime/--jitter must be plain integers without leading zeros, at most 9 digits (minutes), got: '${_value}'."
+    fi
+done
+unset _value
+
+if [ $# -eq 0 ]; then
+    die_usage "no command given after '--'."
+fi
+
+# Pass-through: no budget → become the command. This is the core design
+# decision — boots without the budget keep their exact PID tree, signal
+# behavior and exit codes, so nothing changes for anyone who does not opt in.
+# The grace default is deliberately not validated on this path.
+if [ "${lifetime}" == "0" ]; then
+    exec "$@"
+fi
+
+# ---------------------------------------------------------------------------
+# Managed mode
+# ---------------------------------------------------------------------------
+
+# Grace: validated only now, so a WORKER_STOP_WAIT_SECS the pass-through
+# never consults (e.g. a <RUNTIME>_WORKER_STOP_WAIT_SECS of "010" — a value
+# supervisor's own int() accepts) cannot make the wrapper exit 2 on every
+# start and FATAL-loop the default boot.
+if ! [[ "${grace}" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+    die_usage "--grace / WORKER_STOP_WAIT_SECS (derived from the runtime's <RUNTIME>_WORKER_STOP_WAIT_SECS) must be a plain integer without leading zeros, at most 9 digits (seconds), got: '${grace}'."
+fi
+
+# The jitter draw: a uniform random offset in 0..jitter. RANDOM spans
+# 0..32767; scaling it across the window instead of taking a remainder keeps
+# the spread even for any jitter size (at most 32768 distinct offsets — ample
+# for desynchronizing a worker pool — with no remainder bias).
+draw=$(( (RANDOM * (jitter + 1)) / 32768 ))
+budget_seconds=$(( (lifetime + draw) * 60 ))
+
+echo "[limit-worker-lifetime] armed: recycling in $((lifetime + draw)) minutes (lifetime ${lifetime}, jitter draw ${draw})"
+
+child_pid=""
+timer_pid=""
+grace_pid=""
+recycling="0"
+
+# Forward SIGTERM/SIGINT to the child the moment they arrive, and arm the
+# grace countdown once — whichever reason (relay or recycling) first sent a
+# TERM to the child. The handler runs while `wait -n` is interrupted; the
+# backgrounded grace sleep joins the job set the next `wait -n` covers.
+# Every long-lived job this wrapper forks is pdeathsig'd: if the wrapper
+# itself is killed before its cleanup runs, the kernel takes the jobs down.
+relay_signal() {
+    if [ -n "${child_pid}" ]; then
+        kill -TERM "${child_pid}" 2>/dev/null || true
+    fi
+    if [ -z "${grace_pid}" ]; then
+        setpriv --pdeathsig KILL -- sleep "${grace}" &
+        grace_pid=$!
+    fi
+}
+trap relay_signal SIGTERM SIGINT
+
+# Job control on: async jobs keep SIGINT/SIGQUIT at their default dispositions
+# (see the header). The jobs land in their own process groups; every signal
+# this wrapper and supervisor exchange targets PIDs, never groups.
+set -m
+
+# Start the child: the subshell resets SIGINT/SIGQUIT to default (belt and
+# braces — see the header) and execs setpriv, which asks the kernel to
+# SIGKILL this child the moment the wrapper dies for any reason. The exec
+# chain keeps the job one process deep: the job's pid IS the command's pid.
+(
+    trap - SIGINT SIGQUIT
+    exec setpriv --pdeathsig KILL -- "$@"
+) &
+child_pid=$!
+
+# The timer: pdeathsig'd like every job, so a wrapper death that skips the
+# cleanup cannot leave it sleeping out its budget. The job's pid is the
+# sleep process itself.
+setpriv --pdeathsig KILL -- sleep "${budget_seconds}" &
+timer_pid=$!
+
+# Is the child dead, including dead-but-unreaped? kill -0 succeeds for
+# zombies, and a zombie means the child already exited while `wait -n`
+# happened to reap a different job (the timer) in the same round — the crash
+# must still win over the timer branch, so it has to count as gone.
+# A zombie shows as state "Z" in /proc/<pid>/stat — field 3, which sits AFTER
+# the parenthesized command name; that name may contain spaces and parens,
+# so everything up to the LAST ") " is stripped before reading the state. A
+# failed read means the /proc entry is gone entirely — that is "gone" too.
+child_is_gone() {
+    if ! kill -0 "${child_pid}" 2>/dev/null; then
+        return 0
+    fi
+    # The braces + redirection: bash applies a redirection on a BARE
+    # assignment after expanding $(<file), so a vanished entry could still
+    # print "No such file" — the compound form suppresses it for real.
+    local _stat
+    { _stat=$(<"/proc/${child_pid}/stat"); } 2>/dev/null || return 0
+    _stat="${_stat##*) }"
+    [ "${_stat%% *}" == "Z" ]
+}
+
+# Event loop: `wait -n` returns when ANY background job finishes (child exit,
+# timer expiry, grace expiry) or when a trapped signal fires (then the handler
+# already did its work and nobody has exited — the loop simply waits again).
+# The child is checked FIRST on every pass: whatever the timer or the grace
+# sleep did in the same round, a dead child is the verdict (crash semantics
+# beat recycling semantics), and its real status is harvested right there —
+# either `wait -n` already reaped it (bash keeps the saved status) or this
+# wait blocks until the actual death.
+while :; do
+    wait -n 2>/dev/null
+
+    if child_is_gone; then
+        wait "${child_pid}"
+        child_status=$?
+        break
+    fi
+
+    # Timer expired → the lifetime budget is spent. Log, TERM the child, arm
+    # the grace countdown, keep waiting for the child to die.
+    if [ -n "${timer_pid}" ] && ! kill -0 "${timer_pid}" 2>/dev/null; then
+        recycling="1"
+        echo "[limit-worker-lifetime] recycling: lifetime budget reached"
+        kill -TERM "${child_pid}" 2>/dev/null || true
+        if [ -z "${grace_pid}" ]; then
+            setpriv --pdeathsig KILL -- sleep "${grace}" &
+            grace_pid=$!
+        fi
+        timer_pid=""
+        continue
+    fi
+
+    # Grace expired with the child still alive → force-kill it. The wrapper
+    # exits 0 afterwards all the same: the budget was spent, the restart is
+    # the point — how stubborn the child was on the way out is not a crash.
+    if [ -n "${grace_pid}" ] && ! kill -0 "${grace_pid}" 2>/dev/null; then
+        echo "[limit-worker-lifetime] grace period (${grace}s) expired, sending SIGKILL"
+        kill -KILL "${child_pid}" 2>/dev/null || true
+        grace_pid=""
+        continue
+    fi
+    # Only a trapped signal could remain — its handler has already relayed
+    # and armed the grace. Wait again.
+done
+
+# Stop reacting to signals: a TERM arriving between here and the exit must
+# neither kill the wrapper (losing the recycle exit 0) nor arm another grace
+# sleep. IGNORED, not reset — the restored default action would terminate us.
+trap '' SIGTERM SIGINT
+
+# Take down any pending timer/grace sleeps and reap everything, so no zombies
+# or orphaned sleepers are left behind. `jobs -p` lists only jobs that are
+# still alive, so the kill cannot reach a reaped (possibly reused) pid.
+kill $(jobs -p 2>/dev/null) 2>/dev/null || true
+wait 2>/dev/null || true
+
+if [ "${recycling}" == "1" ]; then
+    # The designed restart path: exit 0 so supervisor's autorestart starts a
+    # fresh worker (autorestart=true restarts on ANY exit code, including 0 —
+    # a crash stays distinguishable by its nonzero code).
+    exit 0
+fi
+
+# Child died on its own (crash) or through a relayed stop: propagate its exit
+# code unchanged — crash-restart semantics stay exactly as without the
+# wrapper.
+exit "${child_status}"

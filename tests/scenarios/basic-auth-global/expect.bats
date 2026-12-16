@@ -94,18 +94,36 @@ teardown_file() {
     # what a shell would print. The comm-based scan also proves BOTH target
     # processes were actually seen, so a pgrep-like failure cannot make the
     # check pass vacuously.
-    run --separate-stderr docker exec "${NL_INT_CONTAINER}" bash -s <<'SCAN'
+    #
+    # Two more scan-shape details that are load-bearing:
+    # - docker exec WITHOUT -i does not attach stdin — the heredoc script
+    #   below would never reach bash and the test would pass vacuously. The
+    #   -i is required (same fix as worker-mode's leak scans).
+    # - The grep pattern is CREDENTIAL-EXACT: `^NGINX_BASIC_AUTH(_[0-9]+)?=`
+    #   and the PROXY form. The _REALM/_FILE/_DIR companions are no secrets
+    #   and are documented to STAY in the environment — a loose
+    #   `^NGINX_BASIC_AUTH` match false-positives on PID 1's legitimate realm
+    #   (worker-mode's "positive control" test pins exactly that).
+    # - The scan SKIPS ITSELF ($$): a `docker exec` session gets the
+    #   container's CONFIGURED environment injected by Docker (that is the
+    #   documented `docker exec … printenv NGINX_BASIC_AUTH` probe), so the
+    #   scanning shell's own environ always contains the credentials —
+    #   without the self-skip, this test fails on its own scanner.
+    run --separate-stderr docker exec -i "${NL_INT_CONTAINER}" bash -s <<'SCAN'
 supervisor_seen=0
 nginx_seen=0
+self="$$"
 for p in /proc/[0-9]*; do
+    pid="${p#/proc/}"
+    [ "${pid}" = "${self}" ] && continue
     comm="$(cat "${p}/comm" 2>/dev/null)" || continue
     case "${comm}" in
         supervisord) supervisor_seen=1 ;;
         nginx)       nginx_seen=1 ;;
         *)           continue ;;
     esac
-    if tr '\0' '\n' < "${p}/environ" 2>/dev/null | grep -q '^NGINX_BASIC_AUTH'; then
-        echo "NGINX_BASIC_AUTH leaked into the environment of pid ${p##*/} (${comm})"
+    if tr '\0' '\n' < "${p}/environ" 2>/dev/null | grep -qE '^(NGINX_BASIC_AUTH(_[0-9]+)?|PROXY_[A-Za-z0-9_]+_BASIC_AUTH(_[0-9]+)?)='; then
+        echo "credential leaked into the environment of pid ${pid} (${comm})"
         exit 1
     fi
 done

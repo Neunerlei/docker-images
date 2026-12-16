@@ -6,6 +6,7 @@
 #
 #     cd <buildPath> && docker build -t <target>:<tag> \
 #         --build-context common=<tree>/src/_common \
+#         [--build-context image-common=<tree>/src/<image>/_common]  # only if the image type has one
 #         --progress=plain \
 #         --build-arg SOURCE_IMAGE=<source-image-with-tag> .
 #
@@ -112,7 +113,8 @@ function nl_resolve_version_dir() {
         [ -d "${entry}" ] || continue
         name="${entry##*/}"
         # Only numeric dotted directories are version directories; anything
-        # else in src/<image>/ (docs, scripts) must not hijack the fallback.
+        # else in src/<image>/ (docs, scripts, "_common" — the image type's shared
+        # overlay) must not hijack the fallback.
         [[ "${name}" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
         if [ "${version}" == "latest" ]; then
             # "latest": track the highest directory seen so far
@@ -234,6 +236,16 @@ function nl_build_image() {
         --progress=plain
         --build-arg "SOURCE_IMAGE=${source_image}"
     )
+    # The image type's shared overlay (src/<image>/_common) is a second named
+    # context, passed exactly like the release tooling passes it
+    # (.github/.release/discover-build-matrix.js and local-build.js) — and only
+    # when the directory exists, exactly like there: docker fails on a named
+    # context whose directory is missing, even when the Dockerfile never
+    # references it. Image types without an overlay (a single version
+    # directory) simply get no second context.
+    if [ -d "${source_tree}/src/${image}/_common" ]; then
+        build_args+=(--build-context "image-common=${source_tree}/src/${image}/_common")
+    fi
     # Pin the platform so a capture taken on an arm64 machine is still
     # comparable to the amd64 goldens (the release images publish multi-arch).
     if [ "${no_platform}" != "true" ]; then

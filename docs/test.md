@@ -86,7 +86,7 @@ Every container and image the suite creates carries the `nl-test/` prefix or the
 
 ## Building the images under test
 
-`tests/lib/build-image.sh` mirrors the release tooling's `docker build` invocation exactly: build from the resolved version directory, `--build-context common=<tree>/src/_common`, `--progress=plain`, `--build-arg SOURCE_IMAGE=<ref>`. That parity is the point: what the suite tests must be what the publish pipeline ships, byte for byte in tooling.
+`tests/lib/build-image.sh` mirrors the release tooling's `docker build` invocation exactly: build from the resolved version directory, `--build-context common=<tree>/src/_common`, `--progress=plain`, `--build-arg SOURCE_IMAGE=<ref>`. For image types with a shared layer it adds `--build-context image-common=<tree>/src/<image>/_common`, and only when that directory exists — the same rule the release tooling follows, because docker refuses a named context whose directory is missing even when the Dockerfile never references it. That parity is the point: what the suite tests must be what the publish pipeline ships, byte for byte in tooling.
 
 The version-directory fallback behaves like the release tooling's path resolution: the requested version maps to the newest version directory that is not newer than the request, so `php-nginx 8.5` builds from the `8.2` directory while consumers can already ask for 8.5. `latest` resolves to the newest directory.
 
@@ -257,6 +257,12 @@ The state-file hand-off is the one non-obvious mechanism. bats runs `setup_file`
 Container lifecycle mirrors the capture harness: `nl_int_boot` starts the container detached with the scenario's env and docker-args, then applies the same readiness gates the live captures use. Scenarios whose observable is an abort use `nl_int_run_static` instead: an attached run whose exit code and streams are recorded. Every container carries the `nl-test=1` label, teardown removes containers and state files, and the `run.sh` sweep catches anything a hard kill leaves behind.
 
 All waiting is bounded polling with deadlines, never fixed sleeps. Curl runs inside the container (`docker exec`), so there is no host port mapping and no port juggling: identical answers on every machine. Helpers cover status codes and response headers, with optional basic-auth credentials, which is how the auth matrix (401 without credentials, 200 with the right ones, 401 for a wrong password) is asserted against the live server.
+
+**`docker exec` gotchas** (all three have produced silently-vacuous or self-defeating tests in this suite — each has live examples in `worker-mode`/`basic-auth-global`'s `expect.bats`):
+
+- `docker exec` **without `-i` does not attach stdin**. A script piped as `docker exec … bash -s <<'EOF'` never reaches the container: bash reads EOF, runs nothing, exits 0 — and assertions on empty output pass vacuously. Always `docker exec -i … bash -s`.
+- An exec session **carries the container's configured environment** (the documented `printenv` troubleshooting probe). A `/proc/<pid>/environ` leak scan must skip its own pid (`self="$$"`), or it finds the credentials it is looking for in its own scanner.
+- A scan loop piped into its matcher (`for …; done | grep …`) scans its own pipeline: bash forks the pipeline members before the `/proc` glob expands, so those children — inheriting the exec env — land inside the scanned set, and `$$` in a pipeline subshell stays the parent's pid. Collect inside the loop, grep after it.
 
 Scenarios that declare a `Dockerfile` (the `dockerfile=` key) are build-time scenarios: the Dockerfile is built ON TOP of the image under test (`ARG BASE` / `FROM ${BASE}`) and the DERIVED image is booted and asserted, because the behavior under test — typically build-time `RUN` steps — only exists in the derived image. Both tiers share one builder (`nl_build_scenario_image`), under a per scenario/per image/per label tag (`nl-test/scenario/<name>:<image>-<label>`), so the golden tier captures and the integration tier boots the same derived image and a multi-image scenario never overwrites its own tag from image to image. The Dockerfile's own `RUN test …` statements double as the assertions: a failing build fails the tier.
 

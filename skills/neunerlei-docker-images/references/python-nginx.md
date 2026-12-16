@@ -40,8 +40,15 @@ my-app-worker:
   environment:
     - PYTHON_WORKER_COMMAND=python /var/www/html/queue_worker.py
     - PYTHON_WORKER_PROCESS_COUNT=4
+    # Opt-in: recycle each worker after 24h + up to 1h random spread
+    # (memory hoarding by native allocators). Read the safety criterion in
+    # docs/python-nginx.md, "Worker lifetime recycling" before enabling.
+    - PYTHON_WORKER_MAX_LIFETIME=1440
+    - PYTHON_WORKER_MAX_LIFETIME_JITTER=60
 # "cron": PYTHON_WORKER_COMMAND=while true; do python my_task.py; sleep 300; done
 ```
+
+Worker mode wraps the command in `/container/bin/limit-worker-lifetime`: unset budget → it `exec`s the command unchanged (identical process tree); budget set → timer + SIGTERM, `SIGKILL` after `PYTHON_WORKER_STOP_WAIT_SECS`, exit 0 so Supervisor restarts it. The feature is identical across all images with a worker mode — safety criterion in docs/common.md, "Worker lifetime recycling" — and the wrapper is callable directly from custom supervisor programs (`command=gosu www-data limit-worker-lifetime --lifetime 1440 -- python task.py`).
 
 ## Variables (image-specific)
 
@@ -62,7 +69,9 @@ my-app-worker:
 | `GUNICORN_STOP_WAIT_SECS` | `graceful + 10` | Derived, overridable default. Supervisor `stopwaitsecs` (was 10s); `stop_grace_period` still caps it. |
 | `PYTHON_WORKER_COMMAND` | (unset) | **Setting this enables worker mode.** |
 | `PYTHON_WORKER_PROCESS_COUNT` | `1` | Supervisor `numprocs`. |
-| `PYTHON_WORKER_STOP_WAIT_SECS` | `10` | Supervisor `stopwaitsecs`; needs `stop_grace_period` above it. |
+| `PYTHON_WORKER_STOP_WAIT_SECS` | `10` | Supervisor `stopwaitsecs`; needs `stop_grace_period` above it. Doubles as the recycling grace period. |
+| `PYTHON_WORKER_MAX_LIFETIME` | `0` | Recycle the worker after N minutes (memory hoarding by native allocators); 0 = off, the wrapper exec-passes through. Safe only when durable state lives outside the process and interrupted work is retried externally — see docs/common.md "Worker lifetime recycling". |
+| `PYTHON_WORKER_MAX_LIFETIME_JITTER` | `0` | Random extra minutes (0–N) added to the budget; use with PROCESS_COUNT > 1 so workers don't recycle in lockstep. |
 | `NGINX_TRY_FILES` | `/static/$uri @pythonproxy` | Static-first from `static/`, then Gunicorn. |
 
 ## Installing dependencies

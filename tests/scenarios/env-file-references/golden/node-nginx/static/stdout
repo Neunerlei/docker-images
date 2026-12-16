@@ -90,6 +90,8 @@
  - Exporting variable: NODE_SERVICE_PORT="3000"
  - Exporting variable: NODE_VERSION="<NL-TEST-UPSTREAM>"
  - Exporting variable: NODE_WEB_COMMAND="node /var/www/html/server.js"
+ - Exporting variable: NODE_WORKER_MAX_LIFETIME="0"
+ - Exporting variable: NODE_WORKER_MAX_LIFETIME_JITTER="0"
  - Exporting variable: NODE_WORKER_PROCESS_COUNT="1"
  - Exporting variable: NODE_WORKER_STOP_WAIT_SECS="10"
  - Exporting variable: RUNTIME_ENV="production"
@@ -97,6 +99,9 @@
  - Exporting variable: SUPERVISOR_DIR="/etc/supervisor"
  - Exporting variable: TZ="UTC"
  - Exporting variable: UPLOAD_BYTES="104857600"
+ - Exporting variable: WORKER_MAX_LIFETIME="0"
+ - Exporting variable: WORKER_MAX_LIFETIME_JITTER="0"
+ - Exporting variable: WORKER_STOP_WAIT_SECS="10"
  - Exporting variable: YARN_VERSION="<NL-TEST-UPSTREAM>"
 [ENTRYPOINT.user-setup] User and group ID not set, skipping user configuration.
 [ENTRYPOINT.user-permissions] Setting ownership on application directories...

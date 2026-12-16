@@ -52,6 +52,8 @@ export NODE_ENV=production
 export NODE_SERVICE_PORT=3000
 export NODE_VERSION=<NL-TEST-UPSTREAM>
 export NODE_WORKER_COMMAND=node\ -e\ \'console.log\(\"WORKER-ARGV-OK\ HOME=\"\,\ process.env.HOME\ ===\ undefined\ \?\ \"\(unset\)\"\ :\ process.env.HOME\)\;\ setInterval\(function\ \(\)\ \{\}\,\ 1000\)\;\'
+export NODE_WORKER_MAX_LIFETIME=0
+export NODE_WORKER_MAX_LIFETIME_JITTER=0
 export NODE_WORKER_PROCESS_COUNT=1
 export NODE_WORKER_STOP_WAIT_SECS=10
 export PHP_WORKER_COMMAND=php\ -r\ \'echo\ \"WORKER-ARGV-OK\ HOME=\"\,\ getenv\(\"HOME\"\)\ ===\ false\ \?\ \"\(unset\)\"\ :\ getenv\(\"HOME\"\)\,\ \"\\n\"\;\ while\ \(true\)\ \{\ sleep\(1\)\;\ \}\'
@@ -59,4 +61,7 @@ export PYTHON_WORKER_COMMAND=python\ -u\ -c\ \'import\ os\,\ time\;\ print\(\"WO
 export SSL_CERTS_DIR=/etc/ssl/certs
 export SUPERVISOR_DIR=/etc/supervisor
 export TZ=UTC
+export WORKER_MAX_LIFETIME=0
+export WORKER_MAX_LIFETIME_JITTER=0
+export WORKER_STOP_WAIT_SECS=10
 export YARN_VERSION=<NL-TEST-UPSTREAM>

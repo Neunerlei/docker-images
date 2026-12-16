@@ -355,6 +355,7 @@ Loading conditions live in filenames, so a directory listing shows what will loa
 Anything in `/container/bin` is callable as a shell command — works on read-only filesystems, no Dockerfile changes needed.
 
 - **`reload-supervisor`** — apply changed configs without a container restart: `docker exec my-container reload-supervisor` (runs `supervisorctl restart all`).
+- **`limit-worker-lifetime`** — opt-in worker recycling: run a command under a lifetime budget (minutes) with TERM/grace/KILL semantics; without a budget it `exec`s the command unchanged. See [Worker lifetime recycling](#worker-lifetime-recycling).
 
 The runtime images add their own commands (env-wrapped CLIs like `php`, `python`/`pip` and `node` — see the image docs).
 
@@ -374,6 +375,45 @@ environment:
   - PHP_WORKER_COMMAND=php /var/www/html/artisan queue:work
   - PHP_WORKER_STOP_WAIT_SECS=90
 ```
+
+### Worker lifetime recycling
+
+Long-running workers built on native libraries (onnxruntime, tesseract, numpy, lxml, …) ratchet their RSS up to the historical peak working set and never give it back: the garbage collector frees the objects, but the native allocators keep the freed pages cached in their arenas. A process exit is the only reliable way to return that memory to the OS. Web mode has always had recycling knobs for this (`pm.max_requests`, `GUNICORN_MAX_REQUESTS`); worker mode now gets the same escape hatch as a time budget.
+
+Set `<RUNTIME>_WORKER_MAX_LIFETIME` (minutes) and the worker command runs under the `limit-worker-lifetime` utility: a timer arms for the budget plus a random `<RUNTIME>_WORKER_MAX_LIFETIME_JITTER` spread, and on expiry the worker gets `SIGTERM`, then `SIGKILL` after the grace period (which is `*_WORKER_STOP_WAIT_SECS` — there is deliberately no third timeout variable), and the wrapper exits 0 so Supervisor's `autorestart` boots a fresh worker. A crash keeps its own exit code — exit 0 in the Supervisor log is the recycling, anything else is a crash exactly as before. With the budget unset (`0`), the wrapper replaces itself with the command (`exec`), so the process tree, signal handling and exit codes stay byte-identical to an unwrapped boot.
+
+**When recycling is safe — the criterion, not a presumption.** A timer-triggered kill is only safe when the worker's durable state lives outside the process **and** interrupted work is retried by an external system — a queue broker with retries, Temporal, a scheduler that re-runs jobs. Workers that hold state in memory (counters, caches, in-flight sessions) must **not** enable it: the kill lands at an arbitrary moment in the middle of that state's life. Framework workers that already have the knob in-app (Laravel's `queue:work --max-time`, for example) should keep using it — the framework knows its own safe points.
+
+**A blunt backstop.** The timer cannot see a safe moment, only a budget. If your application knows its own safe points (between jobs, after a drain), prefer in-app self-recycling and leave these variables unset — this knob exists for workers that can't see their safe points.
+
+**Example: four file-converter workers, recycled once a day at staggered times**
+
+```yaml
+services:
+  converter-worker:
+    image: neunerlei/python-nginx:latest
+    restart: unless-stopped
+    volumes:
+      - ./your-python-project:/var/www/html
+    environment:
+      - PYTHON_WORKER_COMMAND=python task.py
+      # Recycle each worker after 24h plus up to 1h of random spread,
+      # so the four processes never recycle in lockstep.
+      - PYTHON_WORKER_MAX_LIFETIME=1440
+      - PYTHON_WORKER_MAX_LIFETIME_JITTER=60
+      - PYTHON_WORKER_PROCESS_COUNT=4
+```
+
+Both values are validated at boot: anything but a plain integer (negative, decimal, leading zeros, more than 9 digits) aborts the startup with a named error. Setting a budget without `<RUNTIME>_WORKER_COMMAND` does nothing — it does not enable worker mode; the boot logs an informational note.
+
+The wrapper itself is plain bash (`/container/bin/limit-worker-lifetime`) and language-agnostic — it wraps whatever command it is given, from any image that has a worker mode, and any custom Supervisor program can call it directly:
+
+```ini
+[program:temporal-worker]
+command=gosu www-data limit-worker-lifetime --lifetime 1440 --jitter 60 -- python task.py
+```
+
+The images with a worker mode also expose a read-only, derived internal view of these knobs (`WORKER_MAX_LIFETIME`, `WORKER_MAX_LIFETIME_JITTER`, `WORKER_STOP_WAIT_SECS`) so every worker-mode Supervisor config renders the identical command line — set the namespaced `<RUNTIME>_*` variables, the generics are managed by the entrypoint.
 
 ## Build Mode
 

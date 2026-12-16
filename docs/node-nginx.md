@@ -91,7 +91,9 @@ This image is configured almost entirely through environment variables. This all
 | **Node.js Worker Mode**       |                                                                                                                                                                                       |                                  |
 | `NODE_WORKER_COMMAND`         | The command to execute in worker mode. **Setting this enables worker mode.**                                                                                                          |                                  |
 | `NODE_WORKER_PROCESS_COUNT`   | The number of worker processes to run (`numprocs` in Supervisor).                                                                                                                     | `1`                              |
-| `NODE_WORKER_STOP_WAIT_SECS`  | The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor).                                               | `10`                             |
+| `NODE_WORKER_STOP_WAIT_SECS`  | The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor). Doubles as the recycling grace period.        | `10`                             |
+| `NODE_WORKER_MAX_LIFETIME`    | Recycle the worker after this many minutes to return memory the native allocators keep hoarding; `0` disables (the wrapper exec-passes through, nothing changes). Identical across all images with a worker mode. See [Worker lifetime recycling](./common.md#worker-lifetime-recycling). | `0` |
+| `NODE_WORKER_MAX_LIFETIME_JITTER` | Random extra minutes (0–N) added to the budget so `NODE_WORKER_PROCESS_COUNT > 1` workers don't recycle in lockstep.                                                               | `0`                              |
 
 ### ENVIRONMENT and `NODE_ENV` Derivation
 
@@ -176,6 +178,12 @@ services:
       # This simple loop will be managed and kept alive by Supervisor
       - NODE_WORKER_COMMAND=while true; do node /var/www/html/my_task.js; sleep 300; done
 ```
+
+### Worker Lifetime Recycling
+
+`NODE_WORKER_MAX_LIFETIME` (minutes, `0` = off) recycles the worker after a budget plus a random `NODE_WORKER_MAX_LIFETIME_JITTER` spread — the memory-ratchet escape hatch for long-running workers on native addons (sharp, canvas, node-gyp builds, …). If your worker loop knows its own safe points, an in-app self-exit is strictly better.
+
+The safety criterion, the shutdown ladder and the multi-process example live in the shared documentation: see [Worker lifetime recycling](./common.md#worker-lifetime-recycling).
 
 ### Automatic Container Restart on Fatal Failures
 

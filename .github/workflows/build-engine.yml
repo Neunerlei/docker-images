@@ -96,6 +96,7 @@ jobs:
       build-matrix: ${{ steps.discover.outputs.build-matrix }}
       build-needed: ${{ steps.discover.outputs.build-needed }}
       image: ${{ steps.discover.outputs.image }}
+      image-common-context: ${{ steps.discover.outputs.image-common-context }}
       image-name: ${{ steps.discover.outputs.image-name }}
       tag-list-maintained: ${{ steps.discover.outputs.tag-list-maintained }}
       tag-list-all: ${{ steps.discover.outputs.tag-list-all }}
@@ -162,6 +163,26 @@ jobs:
             type=raw,value=${{ matrix.rollingTag }},enable=${{ matrix.rollingTag != '' }}
             type=raw,value=latest,enable=${{ matrix.isLatest }}
 
+      # The named build contexts of the build: the repository-wide common
+      # layer plus — for image types that have one — the type's shared
+      # overlay (src/<image>/_common), which discover looked up. Assembled
+      # here and not written down as static input: docker fails on a named
+      # context whose directory is missing even when the Dockerfile never
+      # references it, so the second line only exists when the directory does.
+      - name: List the named build contexts
+        id: contexts
+        env:
+          IMAGE_COMMON_CONTEXT: ${{ needs.discover.outputs.image-common-context }}
+        run: |
+          {
+            echo 'list<<__NL_BUILD_CONTEXTS__'
+            echo 'common=./src/_common'
+            if [ -n "${IMAGE_COMMON_CONTEXT}" ]; then
+              echo "image-common=${IMAGE_COMMON_CONTEXT}"
+            fi
+            echo '__NL_BUILD_CONTEXTS__'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build, Push, and Cache
         id: push
         uses: docker/build-push-action@v7
@@ -172,8 +193,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           pull: 'true'
-          build-contexts: |
-            common=./src/_common
+          build-contexts: ${{ steps.contexts.outputs.list }}
           build-args: |
             SOURCE_IMAGE=${{ matrix.sourceImageWithTag }}
           cache-from: type=gha,scope=${{ github.ref_name }}-${{ matrix.tag }}-${{ env.DATE }}

@@ -26,6 +26,11 @@ jobs:
       source-image-name: 'node'
       source-image-type: ''
       source-image-os: 'trixie'
+      # The slim variant: node names it '<version>-<codename>-slim', so the
+      # "slim" is a suffix after the codename (not a type before it, as with
+      # python's 'slim-trixie') — the codename stays in source-image-os, where
+      # the Debian-stable automation finds it.
+      source-image-suffix: 'slim'
       tracked-versions: '3'
       deprecated: ''
       version-precision: '1'

@@ -19,7 +19,13 @@ RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
     --env-wrap "/usr/local/bin/node" \
     --user-owned-dir "/usr/local/lib/node_modules" \
     --www-data-wrap "/usr/local/bin/npm" \
-    --www-data-wrap "/usr/local/bin/pnpm"
+    --www-data-wrap "/usr/local/bin/pnpm" \
+    --add-dependency "wget"
+    # The base is the SLIM node image (node:<version>-<codename>-slim): no
+    # compilers, no imagemagick/mercurial/subversion, no procps. wget came with
+    # the former full base and is asked for often enough to ship it explicitly.
+    # Anything else a project needs belongs in its own base stage (see the
+    # breaking-change note for the slim switch).
 
 # Load image specific files.
 # --chmod makes the copied modes independent of the checkout umask: COPY

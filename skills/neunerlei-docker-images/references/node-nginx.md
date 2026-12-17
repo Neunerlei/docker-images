@@ -18,6 +18,8 @@ services:
 
 App code goes to `/var/www/html`. NGINX serves static files from `/var/www/html/public` first, then proxies to the Node app (`@nodeproxy`).
 
+Built on the slim Node image: no compiler toolchain, no `ps`/`gpg`/imagemagick. An install that must compile a native addon needs `build-essential` in the stage that runs it (`apt-get install -y --no-install-recommends build-essential`).
+
 ## npm and pnpm
 
 Both installed. Both ALWAYS run as `www-data` — no permission worries from root shells. For global package installs or running as another user, call the unwrapped originals: `_npm`, `_pnpm`.

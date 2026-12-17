@@ -39,11 +39,14 @@ COPY --chown=www-data:www-data --chmod=u=rwX,go=rX src /var/www/html
 SHELL ["/bin/bash", "-c"]
 WORKDIR /var/www/html
 
-# Prepare the global node_modules directory so www-data can install global
-# packages. The npm cache no longer needs a dedicated directory: npm writes
-# it into the www-data home (/container/work/www-data-home) on demand.
-RUN mkdir -p /usr/local/lib/node_modules \
-    && chown -R www-data:www-data /usr/local/lib/node_modules
+# The global node_modules directory is created and handed to www-data by the
+# installer (--user-owned-dir above), so www-data can install global packages
+# — there is nothing left to do here. Do NOT re-chown it in a separate RUN
+# step: a chown over files of an earlier layer copies every file into the new
+# layer (322 MB with pnpm) and splits pnpm's hard-linked command names into
+# separate copies of the executable. The npm cache needs no dedicated
+# directory either: npm writes it into the www-data home
+# (/container/work/www-data-home) on demand.
 
 # Remove the "node" user, so we do not create conflicts with www-data
 RUN userdel -r node || true

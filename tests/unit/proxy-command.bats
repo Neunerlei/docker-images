@@ -1,6 +1,9 @@
 #!/usr/bin/env bats
 # Tier 1 — util.d/proxy-command.sh
 #
+# The subject ships in the nginx image only, so on every other image this
+# file skips itself (the guard at the top of setup()).
+#
 # Targets (real functions, sourced from /container/entrypoint/util.d):
 #   proxy_command_keys            — the PROXY_<KEY>_COMMAND key collector
 #                                   (sorted, unique, empty keys/values skipped)
@@ -43,6 +46,10 @@
 load helpers
 
 setup() {
+    # The unit tier runs every tests/unit/*.bats file inside EVERY image, and
+    # this subject ships in the nginx image only: skip there, never fail.
+    [ -f "${UNIT_ENTRYPOINT_DIR}/util.d/proxy-command.sh" ] \
+        || skip "nginx image only: util.d/proxy-command.sh is not shipped in this image"
     nl_unit_sandbox
     nl_unit_source "util.d/default-var.sh"
     nl_unit_source "util.d/render-template-string-with.sh"

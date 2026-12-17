@@ -36,11 +36,13 @@
 # Source image configuration (mirrors .github/workflows/<image>.yml)
 # ---------------------------------------------------------------------------
 # Keep this table in sync with the "with:" block of each publish workflow:
-#   <image>|<source-image-namespace>/<source-image-name>|<source-image-type>|<source-image-os>
+#   <image>|<source-image-namespace>/<source-image-name>|<source-image-type>|<source-image-os>[-<source-image-suffix>]
 # The tag filter is built like the release tooling's buildTagFilterByArgs():
-# "<type>" if set, then "-" then "<os>", so php-nginx resolves tags like
-# "8.3-fpm-trixie". An image missing from this table (or without version
-# directories, like the legacy src/php) is rejected with a clear error.
+# "<type>" if set, then "<os>", then an optional suffix after the os, so
+# php-nginx resolves tags like "8.3-fpm-trixie" and node-nginx (whose upstream
+# variants are named "24-trixie-slim") tags like "24-trixie-slim". An image
+# missing from this table (or without version directories, like the legacy
+# src/php) is rejected with a clear error.
 function nl_source_image_ref() {
     local image="${1:?image name required}"
     local version="${2:?version required}"
@@ -48,7 +50,7 @@ function nl_source_image_ref() {
     case "${image}" in
         nginx)        namespace="library"; name="nginx"; filter="trixie" ;;
         php-nginx)    namespace="library"; name="php"; filter="fpm-trixie" ;;
-        node-nginx)   namespace="library"; name="node"; filter="trixie" ;;
+        node-nginx)   namespace="library"; name="node"; filter="trixie-slim" ;;
         python-nginx) namespace="library"; name="python"; filter="slim-trixie" ;;
         *) nl_die "No source image configuration for image '${image}'. Add it to lib/build-image.sh, mirroring .github/workflows/${image}.yml." ;;
     esac

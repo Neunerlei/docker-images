@@ -51,6 +51,10 @@ on:
         description: OS suffix used when filtering the source tags (e.g. "trixie")
         type: string
         default: ''
+      source-image-suffix:
+        description: Appended after the OS in the tag filter (e.g. "slim" for the node images, whose tags look like "24-trixie-slim")
+        type: string
+        default: ''
       version-precision:
         description: Number of version segments used when discovering source tags (see build-engine.yml)
         type: string
@@ -97,7 +101,8 @@ jobs:
             "${{ inputs.source-image-type }}" \
             "${{ inputs.source-image-os }}" \
             "${SOURCE_VERSION}" \
-            "${{ inputs.version-precision }}")"
+            "${{ inputs.version-precision }}" \
+            "${{ inputs.source-image-suffix }}")"
           echo "Resolved SOURCE_IMAGE: ${SOURCE_IMAGE}"
           echo "source-image=${SOURCE_IMAGE}" >> "$GITHUB_OUTPUT"
 

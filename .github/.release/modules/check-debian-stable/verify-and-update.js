@@ -29,7 +29,7 @@ async function verifyUpstreamAvailability(job, newCodename) {
     });
 
     const typeFilter = job.sourceImageType || '';
-    const codenameFilter = buildTagFilterByArgs({type: typeFilter, os: newCodename});
+    const codenameFilter = buildTagFilterByArgs({type: typeFilter, os: newCodename, suffix: job.sourceImageSuffix || ''});
 
     let buildDir = path.join(constants.SOURCE_BASE_DIR, job.targetImageName);
     if (job.targetImageType && job.targetImageType.trim() !== '') {
@@ -88,7 +88,8 @@ async function verifyJobs(jobs, newCodename) {
         });
         const imageFilter = buildTagFilterByArgs({
             type: job.sourceImageType,
-            os: newCodename
+            os: newCodename,
+            suffix: job.sourceImageSuffix || ''
         });
         const checkKey = `${sourceImage}|${newCodename}|${job.versionPrecision}|${job.trackedVersions}|${job.targetImageName}|${job.targetImageType}`;
 

@@ -41,6 +41,15 @@ const {buildImageByArgs, buildImageNameByArgs, buildTagFilterByArgs} = require('
      */
     const sourceImageOsInput = core.getInput('source-image-os');
     /**
+     * Appended after the OS variant: the tag filter becomes
+     * '{source-image-type}-{source-image-os}-{source-image-suffix}'. For images that
+     * name their variants '<version>-<codename>-<suffix>' — the node images
+     * ('24-trixie-slim') — this keeps the codename in source-image-os, which the
+     * Debian-codename automation rewrites on a Debian release.
+     * @type {string}
+     */
+    const sourceImageSuffixInput = core.getInput('source-image-suffix');
+    /**
      * Number of most recent versions to track/build (default: 3)
      * @type {string}
      */
@@ -98,7 +107,8 @@ const {buildImageByArgs, buildImageNameByArgs, buildTagFilterByArgs} = require('
 
     const imageFilter = buildTagFilterByArgs({
         type: sourceImageTypeInput,
-        os: sourceImageOsInput
+        os: sourceImageOsInput,
+        suffix: sourceImageSuffixInput
     });
 
     core.info(`Discovered ${allSourceTags.length} tags for source image ${sourceImage}`);

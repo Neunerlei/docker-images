@@ -73,6 +73,7 @@ const child_process = require('node:child_process');
 
     const sourceImageType = jobWith['source-image-type'] || '';
     const sourceImageOs = jobWith['source-image-os'] || '';
+    const sourceImageSuffix = jobWith['source-image-suffix'] || '';
     const trackedVersions = parseInt(jobWith['tracked-versions'] || '3', 10);
     const trackedPatchVersions = parseInt(jobWith['tracked-patch-versions'] || '1', 10);
     const rollingTags = typeof jobWith['rolling-tags'] === 'boolean'
@@ -108,7 +109,8 @@ const child_process = require('node:child_process');
 
     const imageFilter = buildTagFilterByArgs({
         type: sourceImageType,
-        os: sourceImageOs
+        os: sourceImageOs,
+        suffix: sourceImageSuffix
     });
 
     console.log('Using image filter for tags:', imageFilter);

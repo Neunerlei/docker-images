@@ -233,7 +233,7 @@ function buildImageNameByArgs(args){
 
 /**
  * Builds a filter string for Docker tags based on the given arguments
- * @param {{type: string, os: string}} args
+ * @param {{type: string, os: string, suffix?: string}} args
  * @return {string} The filter string to apply to tags (e.g., 'alpine-bookworm')
  */
 function buildTagFilterByArgs(args){
@@ -246,6 +246,16 @@ function buildTagFilterByArgs(args){
             filter += '-';
         }
         filter += args.os;
+    }
+    // A suffix goes AFTER the OS: the node images name their variants
+    // '<version>-<codename>-slim' (unlike python/rust: '<version>-slim-<codename>').
+    // With the suffix, the slim variant keeps its codename in "os" — which is
+    // the part the Debian-codename automation rewrites on a Debian release.
+    if(args.suffix){
+        if(filter.length > 0){
+            filter += '-';
+        }
+        filter += args.suffix;
     }
     return filter;
 }

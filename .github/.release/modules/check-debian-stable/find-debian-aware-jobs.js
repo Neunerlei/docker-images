@@ -12,6 +12,7 @@ const yaml = require('yaml');
  * @property {string} sourceImageNamespace
  * @property {string} sourceImageName
  * @property {string} sourceImageType
+ * @property {string} sourceImageSuffix - Tag suffix AFTER the codename ('slim' in '24-trixie-slim'); kept as is on a codename change
  * @property {string} targetImageName
  * @property {string} targetImageType
  * @property {number} trackedVersions
@@ -55,6 +56,9 @@ function findDebianAwareJobs(workflowsDir) {
                     sourceImageNamespace: jobWith['source-image-namespace'] || 'library',
                     sourceImageName: jobWith['source-image-name'] || '',
                     sourceImageType: jobWith['source-image-type'] || '',
+                    // Suffix after the codename in the tag ('24-trixie-slim'): part of the
+                    // filter, but NOT rewritten — only the codename in source-image-os is.
+                    sourceImageSuffix: jobWith['source-image-suffix'] || '',
                     targetImageName: jobWith['image-name'] || '',
                     targetImageType: jobWith['image-type'] || '',
                     trackedVersions: parseInt(jobWith['tracked-versions'] || '1', 10),

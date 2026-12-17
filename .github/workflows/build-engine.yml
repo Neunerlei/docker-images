@@ -34,6 +34,14 @@ on:
           Leave empty for non-Debian images (e.g., Alpine variants).
         type: string
         default: ''
+      source-image-suffix:
+        description: |
+          Appended after the OS variant: the tag filter becomes '{source-image-type}-{source-image-os}-{source-image-suffix}'.
+          For images that name their variants '<version>-<codename>-<suffix>' — the node
+          images ('24-trixie-slim') — so the codename stays in source-image-os, which
+          the Debian-stable automation rewrites on a Debian release.
+        type: string
+        default: ''
       tracked-versions:
         description: "Number of most recent version lines to track/build (default: 3). At version-precision 3 this is the number of tracked minor version lines (e.g. 3.11, 3.12, 3.13)"
         type: string
@@ -117,6 +125,7 @@ jobs:
           INPUT_SOURCE-IMAGE-NAME: ${{ inputs.source-image-name }}
           INPUT_SOURCE-IMAGE-TYPE: ${{ inputs.source-image-type }}
           INPUT_SOURCE-IMAGE-OS: ${{ inputs.source-image-os }}
+          INPUT_SOURCE-IMAGE-SUFFIX: ${{ inputs.source-image-suffix }}
           INPUT_TRACKED-VERSIONS: ${{ inputs.tracked-versions }}
           INPUT_TRACKED-PATCH-VERSIONS: ${{ inputs.tracked-patch-versions }}
           INPUT_ROLLING-TAGS: ${{ inputs.rolling-tags }}

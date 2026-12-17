@@ -14,7 +14,14 @@
 # resolved by calling the release tooling itself
 # (.github/.release/util/docker-version-utils.js via
 # tests/lib/resolve-source-image.js) — the publish pipeline's own mechanism,
-# so version logic exists exactly once in this repository. The goldens are
+# so version logic exists exactly once in this repository. The version LINE
+# under test is derived from the repo itself: tests/lib/resolve-latest-source-version.js
+# picks the newest version directory under src/<image-name>/ (the same
+# directory-selection idiom as the release tooling's findBuildPath), so adding
+# a version directory changes what CI tests without any workflow edit — there
+# is deliberately no hand-pinned version input that must be remembered to be
+# bumped (a forgotten bump once made CI build the 8.6 sources on the php:8.2
+# base, a combination nothing else in this repo ever builds). The goldens are
 # version-agnostic (lib/normalize.sed collapses upstream version VALUES to
 # <NL-TEST-UPSTREAM>), so the resolved tag moving with an upstream patch
 # release cannot turn the suite red; the version numbers themselves are not
@@ -44,14 +51,6 @@ on:
         description: OS suffix used when filtering the source tags (e.g. "trixie")
         type: string
         default: ''
-      source-image-version:
-        description: |
-          The (possibly partial) version line the tests build against — the
-          newest version directory under src/<image-name>/ (e.g. '1.29', '8.2',
-          '24', '3.13'). Bump it together with the source directory, exactly
-          like the publish workflows bump their tracked versions.
-        required: true
-        type: string
       version-precision:
         description: Number of version segments used when discovering source tags (see build-engine.yml)
         type: string
@@ -86,12 +85,18 @@ jobs:
       - name: Resolve the exact source image tag via the release tooling
         id: source
         run: |
+          # The version line under test follows the repo: the newest version
+          # directory under src/<image-name>/ — there is deliberately no
+          # hand-pinned version input to forget to bump.
+          SOURCE_VERSION="$(node tests/lib/resolve-latest-source-version.js \
+            "${{ inputs.image-name }}")"
+          echo "Derived SOURCE_VERSION: ${SOURCE_VERSION}"
           SOURCE_IMAGE="$(node tests/lib/resolve-source-image.js \
             "${{ inputs.source-image-namespace }}" \
             "${{ inputs.source-image-name }}" \
             "${{ inputs.source-image-type }}" \
             "${{ inputs.source-image-os }}" \
-            "${{ inputs.source-image-version }}" \
+            "${SOURCE_VERSION}" \
             "${{ inputs.version-precision }}")"
           echo "Resolved SOURCE_IMAGE: ${SOURCE_IMAGE}"
           echo "source-image=${SOURCE_IMAGE}" >> "$GITHUB_OUTPUT"

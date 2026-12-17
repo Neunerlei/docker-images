@@ -22,8 +22,6 @@ jobs:
       source-image-name: 'node'
       source-image-type: ''
       source-image-os: 'trixie'
-      # Newest version directory under src/node-nginx/ (see tests-php-nginx.yml)
-      source-image-version: '24'
       version-precision: '1'
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}

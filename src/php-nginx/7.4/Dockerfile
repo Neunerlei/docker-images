@@ -24,7 +24,6 @@ RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
       --add-dependency "libedit-dev" \
       --add-dependency "libzip-dev" \
       --add-dependency "libwebp-dev" \
-      --add-dependency "webp" \
       --remove-dependency "7zip" \
       --tpl "php-ini" \
         --source-dir "/container/templates/php" \

@@ -50,7 +50,7 @@ export NGINX_RESOLVER_VALID_TIMEOUT=30s
 export NGINX_SERVE_ROOT=/var/www/html
 export NGINX_SNIPPETS_DIR=/etc/nginx/snippets
 export NGINX_TRY_FILES=\$uri\ \$uri/\ /index.php\$is_args\$args
-export PHPIZE_DEPS=$'autoconf \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\tlibc-dev \t\tmake \t\tpkg-config \t\tre2c'
+export PHPIZE_DEPS=<NL-TEST-UPSTREAM>
 export PHP_ASC_URL=<NL-TEST-UPSTREAM>
 export PHP_CFLAGS=-fstack-protector-strong\ -fpic\ -fpie\ -O2\ -D_LARGEFILE_SOURCE\ -D_FILE_OFFSET_BITS=64
 export PHP_CONFIG_DIR=/usr/local/etc/php/conf.d

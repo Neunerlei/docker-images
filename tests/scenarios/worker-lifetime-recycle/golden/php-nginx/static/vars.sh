@@ -53,7 +53,7 @@ export NGINX_TRY_FILES=\$uri\ \$uri/\ /index.php\$is_args\$args
 export NODE_WORKER_COMMAND=node\ -e\ \'const\ fs\ =\ require\(\"fs\"\)\;\ process.on\(\"SIGTERM\"\,\ \(\)\ =\>\ \{\ console.log\(\"WORKER-TERM-RECEIVED\"\)\;\ process.exit\(0\)\;\ \}\)\;\ setInterval\(\(\)\ =\>\ fs.appendFileSync\(\"/tmp/nl-worker-heartbeat.log\"\,\ process.pid\ +\ \"\ \"\ +\ Date.now\(\)\ /\ 1000\ +\ \"\\n\"\)\,\ 1000\)\;\'
 export NODE_WORKER_MAX_LIFETIME=1
 export NODE_WORKER_MAX_LIFETIME_JITTER=0
-export PHPIZE_DEPS=$'autoconf \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\tlibc-dev \t\tmake \t\tpkg-config \t\tre2c'
+export PHPIZE_DEPS=<NL-TEST-UPSTREAM>
 export PHP_ASC_URL=<NL-TEST-UPSTREAM>
 export PHP_CFLAGS=-fstack-protector-strong\ -fpic\ -fpie\ -O2\ -D_LARGEFILE_SOURCE\ -D_FILE_OFFSET_BITS=64
 export PHP_CONFIG_DIR=/usr/local/etc/php/conf.d

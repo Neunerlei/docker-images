@@ -95,7 +95,7 @@
  - Exporting variable: NGINX_SERVE_ROOT="/var/www/html"
  - Exporting variable: NGINX_SNIPPETS_DIR="/etc/nginx/snippets"
  - Exporting variable: NGINX_TRY_FILES="$uri $uri/ /index.php$is_args$args"
- - Exporting variable: PHPIZE_DEPS="autoconf 		dpkg-dev 		file 		g++ 		gcc 		libc-dev 		make 		pkg-config 		re2c"
+ - Exporting variable: PHPIZE_DEPS="<NL-TEST-UPSTREAM>"
  - Exporting variable: PHP_ASC_URL="<NL-TEST-UPSTREAM>"
  - Exporting variable: PHP_CFLAGS="-fstack-protector-strong -fpic -fpie -O2 -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64"
  - Exporting variable: PHP_CONFIG_DIR="/usr/local/etc/php/conf.d"

@@ -71,7 +71,7 @@
  - Exporting variable: NODE_WORKER_COMMAND="node -e 'const fs = require("fs"); process.on("SIGTERM", () => { console.log("WORKER-TERM-RECEIVED"); process.exit(0); }); setInterval(() => fs.appendFileSync("/tmp/nl-worker-heartbeat.log", process.pid + " " + Date.now() / 1000 + "\n"), 1000);'"
  - Exporting variable: NODE_WORKER_MAX_LIFETIME="1"
  - Exporting variable: NODE_WORKER_MAX_LIFETIME_JITTER="0"
- - Exporting variable: PHPIZE_DEPS="autoconf 		dpkg-dev 		file 		g++ 		gcc 		libc-dev 		make 		pkg-config 		re2c"
+ - Exporting variable: PHPIZE_DEPS="<NL-TEST-UPSTREAM>"
  - Exporting variable: PHP_ASC_URL="<NL-TEST-UPSTREAM>"
  - Exporting variable: PHP_CFLAGS="-fstack-protector-strong -fpic -fpie -O2 -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64"
  - Exporting variable: PHP_CONFIG_DIR="/usr/local/etc/php/conf.d"

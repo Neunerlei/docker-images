@@ -193,13 +193,14 @@ function nl_check_legacy_layer_coverage() {
 # ---------------------------------------------------------------------------
 # The goldens are version-agnostic (docs/test.md, "Goldens are version
 # agnostic"): lib/normalize.sed collapses the VALUE of every variable whose
-# NAME ends in _VERSION, _RELEASE, _SHA256 or _URL (plus exactly GPG_KEY and
-# GPG_KEYS) to <NL-TEST-UPSTREAM>, so an upstream patch release cannot turn
-# the suite red. That normalization assumes those names belong to the BASE
-# images' upstream bookkeeping — if src/ ever DEFINED a variable with such a
-# suffix, its value would be silently hidden from every golden diff, and a
-# real behavior change carried in that value would become invisible. This
-# static check fails the unit tier when such a definition appears.
+# NAME ends in _VERSION, _RELEASE, _SHA256 or _URL (plus exactly GPG_KEY,
+# GPG_KEYS and PHPIZE_DEPS) to <NL-TEST-UPSTREAM>, so an upstream patch
+# release cannot turn the suite red. That normalization assumes those names
+# belong to the BASE images' upstream bookkeeping — if src/ ever DEFINED a
+# variable with such a suffix, its value would be silently hidden from every
+# golden diff, and a real behavior change carried in that value would become
+# invisible. This static check fails the unit tier when such a definition
+# appears.
 #
 # A definition is an assignment-shaped occurrence anywhere in src/ — shell
 # `NAME=…`/`export NAME=…`/`declare NAME=…`, Dockerfile `ENV NAME=…`, and
@@ -220,11 +221,13 @@ function nl_check_src_version_suffix_guard() {
 
     # Assignment shapes: an identifier ending in one of the suffixes directly
     # followed by "=" (shell NAME=/export/declare, Dockerfile ENV NAME= and
-    # ["NAME"]= array keys all contain that shape), and GPG_KEY/GPG_KEYS with
-    # a name boundary so "MY_GPG_KEYS=" (a different name) is not a hit.
+    # ["NAME"]= array keys all contain that shape), and GPG_KEY/GPG_KEYS/
+    # PHPIZE_DEPS with a name boundary so "MY_GPG_KEYS=" (a different name)
+    # is not a hit.
     local -a patterns=(
         '[A-Za-z_][A-Za-z0-9_]*(_VERSION|_RELEASE|_SHA256|_URL)='
         '(^|[^A-Za-z0-9_])GPG_KEYS?='
+        '(^|[^A-Za-z0-9_])PHPIZE_DEPS='
     )
     local pattern
     for pattern in "${patterns[@]}"; do
@@ -250,7 +253,7 @@ function nl_check_src_version_suffix_guard() {
         done
         while IFS= read -r hit; do
             nl_log "VERSION-SUFFIX GUARD FAIL: ${hit}"
-            nl_log "  src/ must not define variables whose name ends in _VERSION/_RELEASE/_SHA256/_URL or is GPG_KEY/GPG_KEYS — lib/normalize.sed would hide that value from every golden diff (docs/test.md). If the name is genuinely safe, add \"<path>:<line>\" to the allowlist in nl_check_src_version_suffix_guard (tests/run.sh) with the why."
+            nl_log "  src/ must not define variables whose name ends in _VERSION/_RELEASE/_SHA256/_URL or is GPG_KEY/GPG_KEYS/PHPIZE_DEPS — lib/normalize.sed would hide that value from every golden diff (docs/test.md). If the name is genuinely safe, add \"<path>:<line>\" to the allowlist in nl_check_src_version_suffix_guard (tests/run.sh) with the why."
             failures=$((failures + 1))
         done < "${tmp_hits}"
         rm -f "${tmp_hits}" "${tmp_filtered}"

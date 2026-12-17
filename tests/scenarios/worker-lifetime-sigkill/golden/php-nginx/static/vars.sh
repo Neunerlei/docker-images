@@ -54,7 +54,7 @@ export NODE_WORKER_COMMAND=node\ -e\ \'const\ fs\ =\ require\(\"fs\"\)\;\ proces
 export NODE_WORKER_MAX_LIFETIME=1
 export NODE_WORKER_MAX_LIFETIME_JITTER=0
 export NODE_WORKER_STOP_WAIT_SECS=5
-export PHPIZE_DEPS=$'autoconf \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\tlibc-dev \t\tmake \t\tpkg-config \t\tre2c'
+export PHPIZE_DEPS=<NL-TEST-UPSTREAM>
 export PHP_ASC_URL=<NL-TEST-UPSTREAM>
 export PHP_CFLAGS=-fstack-protector-strong\ -fpic\ -fpie\ -O2\ -D_LARGEFILE_SOURCE\ -D_FILE_OFFSET_BITS=64
 export PHP_CONFIG_DIR=/usr/local/etc/php/conf.d

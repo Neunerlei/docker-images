@@ -52,7 +52,7 @@ export NGINX_SNIPPETS_DIR=/etc/nginx/snippets
 export NGINX_TRY_FILES=\$uri\ \$uri/\ /index.php\$is_args\$args
 export NODE_WORKER_COMMAND=node\ -e\ \'console.log\(\"WORKER-PASSTHROUGH-OK\"\)\;\ setInterval\(\(\)\ =\>\ \{\}\,\ 1000\)\;\'
 export NODE_WORKER_STOP_WAIT_SECS=010
-export PHPIZE_DEPS=$'autoconf \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\tlibc-dev \t\tmake \t\tpkg-config \t\tre2c'
+export PHPIZE_DEPS=<NL-TEST-UPSTREAM>
 export PHP_ASC_URL=<NL-TEST-UPSTREAM>
 export PHP_CFLAGS=-fstack-protector-strong\ -fpic\ -fpie\ -O2\ -D_LARGEFILE_SOURCE\ -D_FILE_OFFSET_BITS=64
 export PHP_CONFIG_DIR=/usr/local/etc/php/conf.d

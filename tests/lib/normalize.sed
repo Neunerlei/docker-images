@@ -64,8 +64,11 @@ s/resolver \[[0-9A-Fa-f:]\{2,\}\]\( \[[0-9A-Fa-f:]\{2,\}\]\)* valid=/resolver <N
 # collapses the VALUE of every variable whose NAME ends in _VERSION,
 # _RELEASE, _SHA256 or _URL, plus exactly GPG_KEY and GPG_KEYS (the base
 # images' upstream bookkeeping: NGINX_VERSION, PHP_URL, PYTHON_SHA256,
-# DYNPKG_RELEASE, ...), to <NL-TEST-UPSTREAM>. The NAME stays visible — a
-# renamed or vanished variable still diffs.
+# DYNPKG_RELEASE, ...) and PHPIZE_DEPS, to <NL-TEST-UPSTREAM>. PHPIZE_DEPS
+# is upstream bookkeeping too: the official PHP image's build-dependency
+# list; the tag moved from pkg-config to pkgconf and turned 36 php-nginx
+# cells red on 2026-12-17. The NAME stays visible — a renamed or vanished
+# variable still diffs.
 #
 # The boundary of this rule is guarded: src/ must never DEFINE a variable
 # with one of these names, or this rule would hide its value from every
@@ -81,15 +84,15 @@ s/resolver \[[0-9A-Fa-f:]\{2,\}\]\( \[[0-9A-Fa-f:]\{2,\}\]\)* valid=/resolver <N
 # (NGINX_RESOLVER ends in none of these suffixes).
 #
 # Shape 1 — the vars.sh snapshot export line ("export NGINX_VERSION=1.29.8"):
-s/^export \(GPG_KEY\|GPG_KEYS\|[A-Za-z_][A-Za-z0-9_]*\(_VERSION\|_RELEASE\|_SHA256\|_URL\)\)=.*/export \1=<NL-TEST-UPSTREAM>/
+s/^export \(GPG_KEY\|GPG_KEYS\|PHPIZE_DEPS\|[A-Za-z_][A-Za-z0-9_]*\(_VERSION\|_RELEASE\|_SHA256\|_URL\)\)=.*/export \1=<NL-TEST-UPSTREAM>/
 # Shape 2 — the boot log's export trace (' - Exporting variable:
 # NGINX_VERSION="1.29.8"'; GPG_KEY/GPG_KEYS arrive pre-masked by the
 # entrypoint, the placeholder replaces the mask so both forms agree):
-s/^\( - Exporting variable: \(GPG_KEY\|GPG_KEYS\|[A-Za-z_][A-Za-z0-9_]*\(_VERSION\|_RELEASE\|_SHA256\|_URL\)\)\)=".*"/\1="<NL-TEST-UPSTREAM>"/
+s/^\( - Exporting variable: \(GPG_KEY\|GPG_KEYS\|PHPIZE_DEPS\|[A-Za-z_][A-Za-z0-9_]*\(_VERSION\|_RELEASE\|_SHA256\|_URL\)\)\)=".*"/\1="<NL-TEST-UPSTREAM>"/
 # Shape 3 — the bare assignment dump ("NODE_VERSION=24.22.3" at line start;
 # image-config/environment dumps and the legacy run-env evidence print this
 # shape):
-s/^\(GPG_KEY\|GPG_KEYS\|[A-Za-z_][A-Za-z0-9_]*\(_VERSION\|_RELEASE\|_SHA256\|_URL\)\)=.*/\1=<NL-TEST-UPSTREAM>/
+s/^\(GPG_KEY\|GPG_KEYS\|PHPIZE_DEPS\|[A-Za-z_][A-Za-z0-9_]*\(_VERSION\|_RELEASE\|_SHA256\|_URL\)\)=.*/\1=<NL-TEST-UPSTREAM>/
 
 # Gunicorn's startup banner ("[INFO] Starting gunicorn 27.0.1" on
 # python-nginx logs-stderr): the pinned gunicorn release, same volatility

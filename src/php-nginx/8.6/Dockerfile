@@ -68,24 +68,26 @@ COPY --chown=www-data:www-data --chmod=u=rwX,go=rX --from=image-common src /var/
 SHELL ["/bin/bash", "-c"]
 WORKDIR /var/www/html
 
-# PHP 8.6 note: three extensions of the shared 8.2 list are not installable in
-# their stable releases yet (see https://github.com/mlocati/docker-php-extension-installer
-# "Supported PHP extensions" table, PHP 8.6 column):
-# - apcu 5.1.28 does not compile against PHP 8.6 (php_verror signature change,
-#   XtOffsetOf removal). The fix is committed upstream, but the 5.1.29 release
-#   is blocked indefinitely by a GitHub billing issue on the maintainer's
-#   account (krakjoe/apcu#634). We pin the would-be 5.1.29 release commit.
-# - redis 6.3.0 does not compile against PHP 8.6 either. phpredis publishes
-#   8.6-ready release candidates, so we pin the latest RC.
+# PHP 8.6 note: the official PHP docker images dropped the PEAR/pecl binaries
+# with PHP 8.6 (PEAR is discontinued upstream, PECL is being sunset in favor
+# of PIE), and the extension installer needs pecl for remotely pinned
+# extensions — its "Supported PHP extensions" table marks apcu and redis
+# unsupported on PHP 8.6 anyway. Two extensions of the shared 8.2 list are
+# therefore compiled from source in the step AFTER the installer (which keeps
+# handling the bundled ones):
+# - apcu: 5.1.28 does not compile against PHP 8.6 (php_verror signature
+#   change, XtOffsetOf removal). The fix is committed upstream, but the
+#   5.1.29 release is blocked indefinitely by a GitHub billing issue on the
+#   maintainer's account (krakjoe/apcu#634). We build the would-be 5.1.29
+#   release commit.
+# - redis: 6.3.0 does not compile against PHP 8.6 either. phpredis publishes
+#   8.6-ready release candidates, so we build the latest RC.
 # - xmlrpc is not supported on PHP 8.6 at all. It was already scheduled for
 #   removal in the 8.2 Dockerfile @todo, so the 8.6 line drops it.
 RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lib,target=/var/lib/apt,sharing=locked \
     --mount=type=bind,from=mlocati/php-extension-installer:latest,source=/usr/bin/install-php-extensions,target=/usr/local/bin/install-php-extensions \
     install-php-extensions \
-        # @todo Change back to plain "apcu" once 5.1.29 (or newer) is released:
-        #       https://github.com/krakjoe/apcu/releases
-        krakjoe/apcu@66300e28647c16fef7672a5add532f4262b23a75 \
         bcmath \
         bz2 \
         ctype \
@@ -102,10 +104,51 @@ RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
         pdo_pgsql \
         pdo_sqlite \
         pgsql \
-        # @todo Change back to plain "redis" once a stable phpredis release
-        #       supports PHP 8.6 (6.4.0 stable): https://pecl.php.net/package/redis
-        redis-6.4.0RC3 \
         zip
+
+# The two pinned extensions (see the note above) — compiled without pecl:
+# phpize, php-config, gcc and make are still present in the PHP 8.6 base
+# images. apcu comes from GitHub codeload (the pinned commit carries no
+# submodules); redis needs the PECL release archive instead, because the
+# GitHub tarball omits the vendored liblzf submodule that its lzf
+# compression builds from.
+# @todo Drop this step and list "apcu" and "redis" in the
+#       install-php-extensions call above again, once both have stable
+#       releases for PHP 8.6 AND the extension installer supports them there
+#       (or the suite migrates to its pecl-free successor
+#       mlocati/install-php-extensions).
+RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=apt-lib,target=/var/lib/apt,sharing=locked \
+    set -eux; \
+    # Header packages for redis' zstd/lz4 compression, purged again below
+    # (the runtime libraries stay: redis.so links them).
+    apt-get update; \
+    apt-get install -y --no-install-recommends liblz4-dev libxxhash-dev libzstd-dev; \
+    cd /tmp; \
+    curl -fsSL -o apcu.tgz https://codeload.github.com/krakjoe/apcu/tar.gz/66300e28647c16fef7672a5add532f4262b23a75; \
+    tar xzf apcu.tgz; \
+    cd apcu-66300e28647c16fef7672a5add532f4262b23a75; \
+    phpize; \
+    ./configure --enable-apcu --enable-apcu-debug=no; \
+    make -j"$(nproc)"; \
+    make install; \
+    docker-php-ext-enable apcu; \
+    cd /tmp; \
+    curl -fsSL -o redis.tgz https://pecl.php.net/get/redis-6.4.0RC3.tgz; \
+    tar xzf redis.tgz; \
+    cd redis-6.4.0RC3; \
+    phpize; \
+    # Mirror the extension installer's redis recipe: sessions and json on
+    # (defaults), igbinary/phpser/msgpack off (defaults), lzf compression
+    # (bundled) plus zstd and lz4 compression against the system libraries
+    # (--with-liblz4 is mandatory: phpredis supports ONLY system liblz4).
+    ./configure --enable-redis-lzf --enable-redis-zstd --enable-redis-lz4 --with-liblz4; \
+    make -j"$(nproc)"; \
+    make install; \
+    docker-php-ext-enable redis; \
+    strip --strip-all "$(php-config --extension-dir)/apcu.so" "$(php-config --extension-dir)/redis.so"; \
+    apt-get purge -y liblz4-dev libxxhash-dev libzstd-dev; \
+    rm -rf /tmp/apcu* /tmp/redis*
 
 # Remove default fpm pool config (This causes issues, because we want to listen to a socket, not port 9000)
 RUN rm -rf /usr/local/etc/php-fpm.d/zz-docker.conf

@@ -1,0 +1,5 @@
+# The container environment puts the boot into proxy mode (PROXY_WEB_CONTAINER
+# below): the env-file command key (10-loopback-backend.env) is then treated
+# exactly like a container-env command key — defaulted, validated, supervised.
+PROXY_WEB_CONTAINER=web-svc.invalid
+PROXY_WEB_PATH=/web

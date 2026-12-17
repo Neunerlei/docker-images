@@ -43,7 +43,7 @@ All rendered configuration lives in `/container/work/` (see [Running on a Read-O
 | `web` | Default | NGINX serves your app (PHP-FPM / Node / Gunicorn / static files behind it). |
 | `worker` | A `<RUNTIME>_WORKER_COMMAND` is set (e.g. `PHP_WORKER_COMMAND`) | The web server is disabled; Supervisor runs your command. See [Worker Mode](#worker-mode). |
 | `build` | A `RUN init-build-env` step in a Dockerfile | Full environment setup, services skipped. See [Build Mode](#build-mode). |
-| `proxy` / `static` | nginx image only | Any `PROXY_*_CONTAINER` variable present → `proxy`, otherwise `static`. See the [nginx documentation](./nginx.md#proxy-mode-in-depth). |
+| `proxy` / `static` | nginx image only | Any `PROXY_*_CONTAINER` or `PROXY_*_COMMAND` variable present → `proxy`, otherwise `static`. See the [nginx documentation](./nginx.md#proxy-mode-in-depth). |
 
 The mode also drives the filename markers `mode-web`, `mode-worker`, `mode-build`, `mode-proxy` and `mode-static`.
 

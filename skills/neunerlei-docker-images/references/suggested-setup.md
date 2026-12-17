@@ -10,6 +10,7 @@ Recommended repository layout for a project running on these images: one multi-t
 - [Tests](#tests) — `run --rm`, profiles, heavy deps
 - [Prod compose](#prod-compose) — baked image, external proxy network, no ports
 - [CI pipeline](#ci-pipeline) — test → push (sha tags) → deploy webhook
+- [Compiled binaries](#compiled-binaries-on-the-nginx-image) — official toolchain image as builder, `neunerlei/nginx` as runtime
 - [Adapting to other images](#adapting-to-other-images) — per-runtime commands
 
 ## Idea
@@ -138,11 +139,55 @@ Notable by absence: no `ports` (the proxy routes + terminates TLS over `proxy-ne
 2. **build-and-push** — `target: app_prod` (the deployable image is never the default target); registry paths must be lowercase (`${GITHUB_REPOSITORY,,}` — owner names may contain uppercase); push `<sha>` + `latest` tags.
 3. **deploy** — curl the deploy webhook; the platform pulls. Pin production to sha tags; `:latest` is for local convenience.
 
+## Compiled binaries on the nginx image
+
+No `neunerlei/rust-nginx` image exists on purpose: a compiled binary needs no runtime toolchain, the official language image is the on-demand toolchain. Two-stage Dockerfile — builder stage from the official image, runtime stage `neunerlei/nginx`; the binary runs inside the proxy container via `PROXY_<KEY>_COMMAND` with nginx in front of it (details: `references/nginx.md` → Backends inside the container).
+
+```dockerfile
+# Debian codename must match the neunerlei/nginx base (trixie today) — a
+# binary built against a newer glibc than the runtime image's does not start.
+# Source of truth: source-image-os in the repo's publish workflow.
+FROM rust:<minor>-slim-<codename> AS builder
+WORKDIR /build
+# Keep target/ out of the build context (.dockerignore) — the binary is copied out of the cache mount anyway.
+COPY . .
+# The cache mount is not part of the layer → copy the binary out in the SAME
+# RUN. On CI without a persistent cache expect a full build.
+RUN --mount=type=cache,target=/build/target cargo build --release --locked \
+    && install -m 0755 target/release/my-app /usr/local/bin/my-app
+
+FROM neunerlei/nginx:latest
+COPY --from=builder /usr/local/bin/my-app /usr/local/bin/my-app
+# Smoke test: --version or any command that loads the binary and exits — a glibc mismatch then fails the build, not the first container start.
+RUN /usr/local/bin/my-app --version
+```
+
+- `init-build-env` is only needed if a `build.rs` of the crate reads container variables.
+- Compose: `PROXY_<KEY>_COMMAND` + `PROXY_<KEY>_PORT` (quote the port only in mapping style: `PROXY_APP_PORT: "8080"`), optional `PROXY_<KEY>_STOP_WAIT_SECS` with `stop_grace_period` above it, `USER_OWNED_DIRECTORIES` for the state volume.
+
+```yaml
+services:
+  app:
+    image: myapp:prod
+    ports: ["80:80"]
+    stop_grace_period: 45s    # above PROXY_APP_STOP_WAIT_SECS, or Docker kills first
+    volumes: [app_state:/data]
+    environment:
+      - PROXY_APP_COMMAND=/usr/local/bin/my-app --listen 8080
+      - PROXY_APP_PORT=8080
+      - PROXY_APP_STOP_WAIT_SECS=30
+      - USER_OWNED_DIRECTORIES=/data
+volumes:
+  app_state: {}
+```
+
+A project that ships its own supervisor program template for the binary deletes it and sets `PROXY_<KEY>_COMMAND` instead; its chown hook becomes `USER_OWNED_DIRECTORIES`.
+
 ## Adapting to other images
 
-| Concern | node-nginx | php-nginx | python-nginx |
-|---|---|---|---|
-| Web process | `NODE_WEB_COMMAND`, `NODE_SERVICE_PORT` | PHP-FPM, automatic | `PYTHON_APP_MODULE` + gunicorn vars |
-| Dependency install | `pnpm install --frozen-lockfile` | `composer install` | `gosu www-data pip install -r requirements.txt` |
-| Test command | `pnpm test` | `phpunit` / `pest` | `pytest` |
-| Build-mode env for tests | `init-build-env --allow-boot` | same | same |
+| Concern | node-nginx | php-nginx | python-nginx | nginx |
+|---|---|---|---|---|
+| Web process | `NODE_WEB_COMMAND`, `NODE_SERVICE_PORT` | PHP-FPM, automatic | `PYTHON_APP_MODULE` + gunicorn vars | proxy mode; a compiled backend runs inside the container via `PROXY_<KEY>_COMMAND` (see [Compiled binaries](#compiled-binaries-on-the-nginx-image)) |
+| Dependency install | `pnpm install --frozen-lockfile` | `composer install` | `gosu www-data pip install -r requirements.txt` | — (bake the binary in) |
+| Test command | `pnpm test` | `phpunit` / `pest` | `pytest` | — (smoke test in the Dockerfile) |
+| Build-mode env for tests | `init-build-env --allow-boot` | same | same | — |

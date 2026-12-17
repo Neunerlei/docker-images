@@ -1,0 +1,4 @@
+# Same mount as the proxy-command scenario: the backend the command
+# references (static captures never START it, but the scenario data stays
+# truthful and bootable).
+-v "${SCENARIO_DIR}/files/backend":/nl-backend:ro

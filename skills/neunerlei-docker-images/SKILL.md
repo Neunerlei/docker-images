@@ -11,7 +11,7 @@ Self-configuring "service-in-a-box" containers: NGINX plus a runtime (PHP-FPM, N
 
 | Image | Runtime | Modes | Reference |
 |---|---|---|---|
-| `neunerlei/nginx` | standalone NGINX | `proxy`, `static` | [references/nginx.md](references/nginx.md) |
+| `neunerlei/nginx` | standalone NGINX | `proxy` (also runs a backend inside the container via `PROXY_<KEY>_COMMAND`), `static` | [references/nginx.md](references/nginx.md) |
 | `neunerlei/node-nginx` | Node.js | `web`, `worker`, `build` | [references/node-nginx.md](references/node-nginx.md) |
 | `neunerlei/php-nginx` (PHP ≥ 8.2) | PHP-FPM | `web`, `worker`, `build` | [references/php-nginx.md](references/php-nginx.md) |
 | `neunerlei/python-nginx` | Gunicorn (WSGI) | `web`, `worker`, `build` | [references/python-nginx.md](references/python-nginx.md) |
@@ -38,7 +38,7 @@ Step 015 is the environment pipeline orchestrator: it sources the per-image `con
 `CONTAINER_MODE` (read-only, exported for templates) is derived by the image's `image_env_features()`:
 - `<RUNTIME>_WORKER_COMMAND` set (e.g. `PHP_WORKER_COMMAND`) → `worker`: web server disabled, Supervisor runs your command.
 - `RUN init-build-env` in a Dockerfile → `build` (see [Build mode](#build-mode-multi-stage-builds)).
-- Otherwise → `web` (nginx image: any `PROXY_*_CONTAINER` → `proxy`, else `static`; nginx's `image_env_features()` also overrides a `build` mode — there is no build-time config for a plain web server).
+- Otherwise → `web` (nginx image: any `PROXY_*_CONTAINER` or `PROXY_*_COMMAND` → `proxy`, else `static`; nginx's `image_env_features()` also overrides a `build` mode — there is no build-time config for a plain web server).
 
 `mode-*` filename markers match against `CONTAINER_MODE`.
 

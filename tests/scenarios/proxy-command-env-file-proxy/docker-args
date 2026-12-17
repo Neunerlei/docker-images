@@ -1,0 +1,5 @@
+# Mount the custom directory (the env file) and the deterministic backend the
+# env-file command references — both read-only, the same patterns the
+# env-file-* and proxy-command scenarios use.
+-v "${SCENARIO_DIR}/files/custom":/container/custom:ro
+-v "${SCENARIO_DIR}/files/backend":/nl-backend:ro

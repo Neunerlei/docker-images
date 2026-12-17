@@ -6,8 +6,8 @@ Template directory '/container/custom/nginx/global' does not exist. Skipping.
 Template directory '/container/custom/nginx/location' does not exist. Skipping.
 [ENTRYPOINT.proxy] Found service key: API
    - Location path: /api
-   - Upstream host: api-svc.invalid
-   - Upstream port: 80
+   - Upstream host: 127.0.0.1
+   - Upstream port: 9
    - Upstream protocol: http
 Processing templates from '/container/custom/nginx/proxy', matching 'api.*conf'...
 Processing files from /container/custom/nginx/proxy, matching 'api.*conf'...
@@ -17,7 +17,7 @@ Processing files from /container/custom/nginx/proxy, matching 'api*.conf'...
 Migration guide: https://github.com/Neunerlei/docker-images/blob/main/docs/migration/2026-11-16-proxy-snippet-include-pattern.md
 [ENTRYPOINT.proxy] Found service key: API_V2
    - Location path: /api_v2
-   - Upstream host: api-v2-svc.invalid
+   - Upstream host: 127.0.0.1
    - Upstream port: 8080
    - Upstream protocol: http
 Processing templates from '/container/custom/nginx/proxy', matching 'api_v2.*conf'...
@@ -26,8 +26,8 @@ Processing files from /container/custom/nginx/proxy, matching 'api_v2.*conf'...
 Processing files from /container/custom/nginx/proxy, matching 'api_v2*.conf'...
 [ENTRYPOINT.proxy] Found service key: FRONTEND
    - Location path: /
-   - Upstream host: frontend-svc.invalid
-   - Upstream port: 80
+   - Upstream host: 127.0.0.1
+   - Upstream port: 9
    - Upstream protocol: http
 Processing templates from '/container/custom/nginx/proxy', matching 'frontend.*conf'...
 Processing files from /container/custom/nginx/proxy, matching 'frontend.*conf'...

@@ -1,4 +1,11 @@
 # Proxy mode is decided BEFORE the custom env files load (image_env_features),
 # so the PROXY variable must live in the container environment, not the .env.
-PROXY_DEMO_CONTAINER=upload-svc.invalid
+# The upstream is a loopback address with a closed port (nothing listens on
+# 9): a backend that is down without any DNS dependency — a hostname would
+# turn every request into a race against the machine's resolver timing (the
+# 502s would drift and the readiness polls would abort as 499). The port is
+# set explicitly: the default is 80, which is nginx itself inside the
+# container (a proxy loop).
+PROXY_DEMO_CONTAINER=127.0.0.1
+PROXY_DEMO_PORT=9
 PROXY_DEMO_PATH=/

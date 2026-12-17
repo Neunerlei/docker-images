@@ -7,10 +7,11 @@
 #   /api/   uses ONLY the per-proxy auth (users + "API Area") — the global
 #           users must NOT work there
 #
-# The proxy upstreams are deliberately nonexistent (.invalid): a request that
-# PASSES authentication therefore deterministically fails at the upstream with
-# 502 — which is exactly the proof that auth was accepted (401 would mean the
-# opposite). 401 = rejected, 502 = authenticated and proxied.
+# The proxy upstreams are loopback addresses with a closed port (nothing
+# listens on 9 — no DNS involved): a request that PASSES authentication
+# therefore deterministically fails at the upstream with 502 — which is
+# exactly the proof that auth was accepted (401 would mean the opposite).
+# 401 = rejected, 502 = authenticated and proxied.
 
 load '../../lib/integration-helpers'
 
@@ -44,11 +45,11 @@ teardown_file() {
     [ "$(nl_int_curl_status "/api/" "global-user:global-password")" == "401" ]
 }
 
-@test "GET /api/ accepts the per-proxy credentials (auth passes, upstream .invalid fails 502)" {
+@test "GET /api/ accepts the per-proxy credentials (auth passes, the dead upstream fails 502)" {
     [ "$(nl_int_curl_status "/api/" "api-user:api-password")" == "502" ]
 }
 
-@test "GET / accepts the global credentials (auth passes, upstream .invalid fails 502)" {
+@test "GET / accepts the global credentials (auth passes, the dead upstream fails 502)" {
     [ "$(nl_int_curl_status "/" "global-user:global-password")" == "502" ]
 }
 

@@ -221,10 +221,13 @@ Every process running as `www-data` (supervisor services with `user=www-data`, `
 - **Legacy dotfiles under `/var/www`** (the old www-data home: `.npmrc`, `.ssh`, `.gitconfig`, `.composer`, `.netrc`, …) are bridged into the new home as symlinks at boot, with a deprecation warning — move them to the new home when you can. Note: writes through a bridged entry still land in `/var/www`, which is unwritable on read-only systems (as before).
 - Custom supervisor programs that use `user=www-data` should add `environment=HOME="${CONTAINER_WWW_DATA_HOME_DIR}"` to their program section — supervisor's `user=` switches only the uid. Processes launched via `gosu` (and php-fpm workers) derive `HOME` from the www-data passwd entry automatically and need nothing.
 
-## Behavior Changes (Migration Notes)
+## Behavior Changes
 
-Breaking or behavior-changing releases are documented in [`docs/migration/`](./migration/), one file per change, each prefixed with the release date (`YYYY-MM-DD-…`). Current transitions:
+Breaking or behavior-changing releases are documented in one dated file per change (`YYYY-MM-DD-…`), in one of two places:
 
+**[Migration guides](./migration/)** — changes that will probably affect some users: something in your setup has to change. They get a migration period — the images ship a dated compatibility layer, and it holds until the date in the guide. Current transitions:
+
+- [2026-12-17: python-nginx Without a Compiler](./migration/2026-12-17-python-nginx-without-compiler.md) — the C/C++ toolchain in python-nginx is deprecated and removed on 2027-12-17; a build step that compiles from source is told so at build time and at every container start — install `build-essential` in the stage that compiles
 - [2026-11-12: Build Mode Marker and RUN Variables](./migration/2026-11-12-build-mode-marker-and-variables.md) — builder-stage-only build mode, variables for later `RUN` steps fixed
 - [2026-11-12: Exact Command Arguments](./migration/2026-11-12-exact-command-arguments.md) — exact argv execution, single-string deprecation fallback
 - [2026-11-12: www-data Home Directory](./migration/2026-11-12-www-data-home-directory.md) — the home move and its dotfile bridge, npm/composer cache paths
@@ -232,6 +235,12 @@ Breaking or behavior-changing releases are documented in [`docs/migration/`](./m
 - [2026-11-17: Environment Pipeline Reordering](./migration/2026-11-17-environment-pipeline.md) — env-file values now reach derived variables (upload limits, `APP_ENV` family, HTTPS, …); `step.d/015-image-vars.sh`/`017-custom-env.sh` replaced by `image-env.sh` + the step 015 orchestrator
 
 One behavior change without its own guide: gunicorn's supervisor stop wait rises from 10s to `GUNICORN_GRACEFUL_TIMEOUT + 10` (default 40s, python-nginx) — see `GUNICORN_STOP_WAIT_SECS` in [python-nginx.md](./python-nginx.md).
+
+**[Breaking changes](./breaking-changes/)** — changes that should normally not affect you, unless your project does something really special. There is no migration period; each note says what changed, who is affected and how to fix it. Current changes:
+
+- [2026-12-16: node-nginx on the slim base](./breaking-changes/2026-12-16-node-nginx-slim-base.md) — no compiler toolchain, no imagemagick/mercurial/subversion, no `ps`/`gpg`; install what a step needs in that stage
+- [2026-12-16: Packages Are Installed Without Recommends](./breaking-changes/2026-12-16-apt-install-without-recommends.md) — images contain only the packages they list plus hard dependencies: php-nginx loses `mesa-vulkan-drivers`, all images lose `patch` and `xauth`; python-nginx keeps its C/C++ toolchain (deprecated, see the [migration guide](./migration/2026-12-17-python-nginx-without-compiler.md))
+- [2026-12-16: php-nginx Without the WebP Tools](./breaking-changes/2026-12-16-php-nginx-without-webp-tools.md) — the `webp` command-line tools (`cwebp`, `dwebp`, `webpmux`, …) are no longer preinstalled (≈ 280 MB of OpenGL/Mesa/LLVM dependencies); gd keeps WebP support; install `webp` in your own base stage if you call the tools
 
 ## Customizing the Container
 

@@ -292,6 +292,8 @@ Rules for files in `legacy.d`:
 - **Function names start with `legacy_`** and are referenced nowhere outside the layer's file and its call sites.
 - **When a layer expires** (the date in its compat-notice): delete the file, delete the call site(s), and note the removal in the migration guide.
 
+A layer can also be the boot half of a mechanism that starts at build time — see the note below the table. What all layers share: they are dated, they are documented in the guide of the same name, and they are covered by a scenario's `legacy-layer=` tag (checked by the unit tier's mapping check).
+
 Current layers:
 
 | File | Expires | Call site(s) |
@@ -302,6 +304,20 @@ Current layers:
 | `2026-11-12-build-mode-marker-and-variables.sh` | 2027-11-12 | `entrypoint.sh` (legacy build-mode end branch) |
 | `2026-11-16-proxy-snippet-include-pattern.sh` | 2027-11-16 | `nginx step.d/025-nginx-proxy.sh` (while the proxy locations render) |
 | `2026-11-17-environment-pipeline.sh` | 2027-11-17 | `entrypoint.sh` (step-loop filter `legacy_is_absorbed_step`); `step.d/015-environment.sh` (`legacy_run_image_vars_override`, `legacy_custom_env_override_present`, `legacy_run_custom_env_override`) |
+| `2026-12-17-python-nginx-without-compiler.sh` | 2027-12-17 | `entrypoint.sh` (`legacy_warn_about_compiled_sources`, right after the installer registry is sourced) |
+
+The last one pairs a layer with the installer: `--deprecate-compilers UNTIL_DATE GUIDE` wraps the compiler drivers of an image whose compiler is deprecated, and the first compile in a consumer's build step records what was compiled. The record path travels in the generated installer registry as a lowercase internal variable (not as an exported constant, which would change the variable snapshot of every image), which is why the layer's call site comes after the registry is sourced. When that layer expires, the flag and the compiler packages leave the image's Dockerfile together with the layer file.
+
+## Documenting Behavior Changes
+
+Because the rolling tags hand every change to every consumer without an opt-in, a behavior change ships with its documentation: one dated file per change (`YYYY-MM-DD-…`), listed in [common.md](./common.md#behavior-changes) and in the agent skill. There are two kinds, in two directories, and the question that decides is *who will notice*:
+
+- **[`docs/migration/`](./migration/)** — the change will probably affect some users: it touches something projects commonly rely on (a mount path, a snippet file name, the way the entrypoint is invoked, a tool that builds depend on). Those users get a migration period. The guide explains the change and their part, and while a `legacy.d` layer keeps the old behavior alive, the guide's name matches the layer's file.
+- **[`docs/breaking-changes/`](./breaking-changes/)** — the change should normally not affect anyone who is not doing something really special: a package disappears that no ordinary build calls, the base image loses a toolchain that only a compile-from-source needs. There is no migration period. The note answers three questions in this order: **What Changed** (before/after, and why), **Who Is Affected** (why an ordinary project is not affected, then the special setups, as concrete as possible), **How to Fix It** (the line to add, in the stage that needs it).
+
+Ask who will notice. Will some users probably notice? Then it is a migration: ship the compatibility layer and give them the period. Should nobody notice who is not doing something really special? Then it is a breaking change, and the note is written for exactly those projects.
+
+Before removing a default dependency or switching a base image, check what else depends on it: a package that looks tiny can own a large dependency chain (`apt-cache rdepends --installed`, `dpkg -s <pkg> | grep -E '^(Depends|Recommends)'` inside the built image), and a recommended package can be the reason a tool works at all.
 
 ## File Organization Patterns
 

@@ -238,8 +238,10 @@ Anything in `$CONTAINER_BIN_DIR` (`/container/bin`, prepended to `PATH`) is call
 
 ## Migration notes (behavior changes)
 
-Breaking or behavior-changing releases are documented in `docs/migration/`, one file per change, prefixed with the release date (`YYYY-MM-DD-…`). Check them when a container behaves differently after a rebuild, since rolling tags pick up changes without an opt-in.
+Changes that will probably affect some users are documented in `docs/migration/`, one dated file per change (`YYYY-MM-DD-…`). Each comes with a compatibility layer that keeps the old behavior working until the date in the note. Check them when a container behaves differently after a rebuild, since rolling tags pick up changes without an opt-in. Changes that should normally affect nobody who is not doing something really special are [breaking changes](#breaking-changes) instead.
 
+- **2026-12-17 — python-nginx without a compiler** (`docs/migration/2026-12-17-python-nginx-without-compiler.md`):
+  - The C/C++ toolchain in python-nginx is deprecated and removed on **2027-12-17**. Until then it keeps working, and a build step that compiles from source warns: `[DEPRECATION]` in the build log (naming the package and the build step) and `[ENTRYPOINT] Warning: a build step of this image compiled '…' from source` at every container start. Fix: `apt-get install -y --no-install-recommends build-essential` in the stage that compiles. Wheel-only installs are not affected.
 - **2026-11-17 — environment pipeline reordering** (`docs/migration/2026-11-17-environment-pipeline.md`):
   - Env-file values now reach derived variables (upload limits, `APP_ENV`/`APP_DEBUG`/`FLASK_ENV`/`NODE_ENV` family, HTTPS, `DOCKER_SERVICE_ABS_PATH`, `NGINX_SERVE_ROOT` ownership, `NODE_WEB_COMMAND`). ⚠️ An env file with `ENVIRONMENT=development` now really enables dev behavior (`APP_DEBUG=1`) — check env files before rebuilding. `PYTHON_APP_MODULE`'s default lost its literal quotes. The per-image `step.d/015-image-vars.sh` and the shared `step.d/017-custom-env.sh` steps no longer exist (image environment logic moved to `container/entrypoint/image-env.sh`); downstream overrides keep working with a deprecation warning until **2027-11-17**.
 - **2026-11-12 — exact command arguments** (`docs/migration/2026-11-12-exact-command-arguments.md`):
@@ -255,6 +257,17 @@ Breaking or behavior-changing releases are documented in `docs/migration/`, one 
   - New `GUNICORN_TIMEOUT`/`GUNICORN_GRACEFUL_TIMEOUT`/`GUNICORN_MAX_REQUESTS(_JITTER)` knobs (opt-in, defaults match gunicorn's own). Supervisor now waits `GUNICORN_GRACEFUL_TIMEOUT + 10` (default 40s) for gunicorn to stop instead of 10s — a behavior change on rolling rebuilds, configurable via `GUNICORN_STOP_WAIT_SECS`. Raise `NGINX_PROXY_READ_TIMEOUT` together with `GUNICORN_TIMEOUT`.
 - **2026-02-05 — centralized container dir** (`docs/migration/2026-02-05-migrate-to-centralized-container-dir.md`): all custom mounts go to `/container/custom`. Legacy mount paths abort startup (legacy.d guard).
 
+## Breaking changes
+
+Changes that should normally not affect a project that is not doing something really special — unlike the [migration notes](#migration-notes-behavior-changes), which will probably affect some users and therefore come with a period. Documented in `docs/breaking-changes/` (one dated file per change: what changed, who is affected, how to fix it). When a project's build breaks after a rebuild, check here first:
+
+- **2026-12-16 — node-nginx on the slim base** (`docs/breaking-changes/2026-12-16-node-nginx-slim-base.md`):
+  - node-nginx is built on `node:<version>-<codename>-slim` (≈ 0.7 GB instead of ≈ 1.6 GB). No compiler toolchain (gcc, g++, make, dev headers), no imagemagick, mercurial, subversion, `ps` (procps) or `gpg` (gnupg). Still there: node, npm, npx, corepack, yarn, pnpm, nginx, supervisor, git, curl, wget, openssl, openssh-client, less, python3. An install that has to compile a native addon (no prebuilt binary) fails in node-gyp — add `build-essential` in the stage that compiles; add other tools the same way.
+- **2026-12-16 — apt packages without recommends** (`docs/breaking-changes/2026-12-16-apt-install-without-recommends.md`):
+  - Images are installed with `--no-install-recommends`: they contain only the packages they list plus hard dependencies. php-nginx loses `mesa-vulkan-drivers`, every image loses `patch` and `xauth`; `less` stays (explicit default). python-nginx keeps its C/C++ toolchain for now — deprecated, see the [migration note](#migration-notes-behavior-changes).
+- **2026-12-16 — php-nginx without the WebP tools** (`docs/breaking-changes/2026-12-16-php-nginx-without-webp-tools.md`):
+  - php-nginx no longer preinstalls the `webp` command-line tools (`cwebp`, `dwebp`, `webpmux`, …) — they dragged ≈ 280 MB of OpenGL/Mesa/LLVM dependencies into the image. gd keeps WebP support (`libwebp-dev` stays). A project that calls the tools installs `webp` in its own base stage.
+
 ---
 
 # Working in this repo
@@ -264,5 +277,5 @@ The skill documents how to *use* the images. Repo-internal information stays out
 - Architecture and extension guides — the layered model (`src/_common/v1/`, the per-image-type `_common`, version layers), installer/template registries, Dockerfile patterns, the automated build engine, adding a new base image: `docs/contributing.md`.
 - The three-tier test suite (unit, golden, integration) — tiers, flags (`--only-image`, `--image <name>=<ref>`, `--label`, `--no-cache`), scenario anatomy, CI wiring: `docs/test.md`.
 
-Image behavior is mirrored between this skill and `docs/common.md` + `docs/<image>.md`; when image behavior changes, update both. Behavior changes across releases are listed under [Migration notes](#migration-notes-behavior-changes) above.
+Image behavior is mirrored between this skill and `docs/common.md` + `docs/<image>.md`; when image behavior changes, update both. Behavior changes across releases are listed under [Migration notes](#migration-notes-behavior-changes) and [Breaking changes](#breaking-changes) above.
 

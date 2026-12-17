@@ -31,9 +31,16 @@ set -e
 #
 #     Registers a system package to be installed via apt. Duplicates are
 #     silently ignored. The installer ships with a set of default packages
-#     (bash, nginx, curl, ca-certificates, openssl, openssh-client, git,
+#     (bash, nginx, curl, ca-certificates, openssl, openssh-client, git, less,
 #     nano, supervisor, gosu, zip, unzip, 7zip) that are always installed
 #     unless explicitly removed.
+#
+#     Packages are installed WITHOUT their recommended packages
+#     (--no-install-recommends): a package that another one merely recommends
+#     does NOT arrive on its own, so list everything the image really needs.
+#     Recommends used to come along silently — python3-pip's recommended
+#     build-essential/python3-dev put a complete C/C++ toolchain (~345 MB)
+#     into python-nginx without any Dockerfile asking for it.
 #
 #     Example:
 #       --add-dependency "python3-pip"
@@ -217,6 +224,10 @@ declare -a default_flags=(
     "--add-dependency" "openssl"
     "--add-dependency" "openssh-client"
     "--add-dependency" "git"
+    # git's pager: git only RECOMMENDS less, and the packages below are
+    # installed without recommends — without less, "git log" prints nothing
+    # in a terminal.
+    "--add-dependency" "less"
     "--add-dependency" "nano"
     "--add-dependency" "supervisor"
     "--add-dependency" "gosu"
@@ -592,9 +603,13 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
-echo "[INSTALLER] Installing packages: ${dependencies_to_install[*]}"
+echo "[INSTALLER] Installing packages (without recommends): ${dependencies_to_install[*]}"
 
-apt install -y "${dependencies_to_install[@]}"
+# --no-install-recommends: only what a Dockerfile asked for (plus hard
+# dependencies) ends up in the image. Recommended packages used to come along
+# unnoticed and unaccounted for — e.g. the C/C++ toolchain that python3-pip
+# recommends (build-essential, python3-dev, ~345 MB in python-nginx).
+apt install -y --no-install-recommends "${dependencies_to_install[@]}"
 if [ $? -ne 0 ]; then
     echo "[INSTALLER] apt install failed!"
     exit 1

@@ -4,6 +4,8 @@ Python application runtime: NGINX in front, **Gunicorn** as WSGI server behind, 
 
 > **Venv:** everything lives in `/opt/venv` (symlinked as `/var/www/venv`). `python` and `pip` on `PATH` resolve to the venv automatically, and both are wrapped like bash so `docker exec` sessions see entrypoint vars.
 
+**Compiler (deprecated):** the image ships C/C++ build tools until **2027-12-17**, for `pip install` of packages that have no wheel. A build step that compiles warns about it (`[DEPRECATION]` in the build log; `[ENTRYPOINT] Warning: a build step of this image compiled '…' from source` at every container start). Fix: `apt-get install -y --no-install-recommends build-essential` in the stage that compiles. Wheel-only installs are not affected. Guide: `docs/migration/2026-12-17-python-nginx-without-compiler.md`.
+
 ## Quick start
 
 ```yaml

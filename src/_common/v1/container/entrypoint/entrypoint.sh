@@ -253,6 +253,15 @@ if [ -f "${CONTAINER_INSTALLER_REGISTRY_SCRIPT}" ]; then
     source "${CONTAINER_INSTALLER_REGISTRY_SCRIPT}"
 fi
 
+# --- Legacy compiler deprecation notice (2026-12-17, expires 2027-12-17) ---
+# An image whose build compiled something with the compiler the image ships
+# (python-nginx, deprecated) says so at every start. This runs AFTER the
+# installer registry: the registry carries the record path, and only for
+# images that opted in. The build-time warning alone is not reliable — pip and
+# uv swallow the compiler's output when the build succeeds; see the legacy.d
+# function for the mechanism.
+legacy_warn_about_compiled_sources
+
 # Load utility scripts first
 source_files_in_dir_alphabetically "$util_dir"
 

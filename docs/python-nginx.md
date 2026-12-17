@@ -203,6 +203,30 @@ All services run under Supervisor; a process reaching `FATAL` exits the whole co
 
 See [Supervisor and Fatal Failures](./common.md#supervisor-and-fatal-failures) in the shared documentation for the full explanation.
 
+## Compiling Packages From Source (Deprecated)
+
+The image contains a C/C++ toolchain (`gcc`, `g++`, `make`, …) that nothing in the image itself uses. It exists for one case only: `pip install` (or `uv`, `poetry`, …) of a package that has no wheel for the platform and has to be compiled.
+
+It is **deprecated and will be removed on 2027-12-17**. Until then it keeps working, and the compilers are wrapped so that a build relying on them says so. The first compile in a build step records the package and prints a warning into the build log, as far as the build tool passes the compiler's output through:
+
+```
+[DEPRECATION] A package is being compiled from source (gcc, package: <name>).
+[DEPRECATION] Build step: <the RUN command>
+[DEPRECATION] This image ships a compiler only until 2027-12-17 — after that, this build step fails.
+```
+
+Every container start of such an image repeats it, because that channel always works: `[ENTRYPOINT] Warning: a build step of this image compiled '<name>' from source …`.
+
+Install the compiler where it is needed instead, in the stage that compiles:
+
+```dockerfile
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+`build-essential` is enough — the image's own Python ships its headers. Installs from wheels are not affected and show no warning. Details: [2026-12-17: python-nginx Without a Compiler](./migration/2026-12-17-python-nginx-without-compiler.md).
+
 ## Build Mode at a Glance
 
 `RUN init-build-env` in a Dockerfile sets `CONTAINER_MODE=build`: full environment setup, services skipped — later `RUN` steps see exactly the production variables.

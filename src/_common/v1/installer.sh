@@ -100,6 +100,31 @@ set -e
 #       --exec-after-dependencies "chown -R www-data:www-data /opt/venv"
 #
 #
+# --deprecate-compilers UNTIL_DATE GUIDE
+#
+#     For an image whose C/C++ compiler is deprecated but stays for a while:
+#     puts a warning wrapper in front of the compiler drivers the image
+#     ships (gcc, g++, cc, c++ and their <triple>-… / -<version> aliases).
+#     The wrappers are created in the same build step as the packages, so
+#     nothing is stored twice.
+#
+#     The FIRST compile in a consumer's build step records what was compiled
+#     (compiler, package, caller) in a record file — its path is written into
+#     the generated installer registry, where the matching legacy layer
+#     (legacy.d, boot time) picks it up and warns at every container start
+#     until the image no longer ships the compiler. When the build runs as
+#     root, the warning is also printed straight into the build log: pip and
+#     uv swallow the compiler's own output when the build succeeds, and a
+#     non-root build can not write to the build step's stderr.
+#
+#     UNTIL_DATE  the day the image stops shipping the compiler
+#     GUIDE       the migration guide, e.g. docs/migration/<date>-<slug>.md
+#
+#     Example:
+#       --deprecate-compilers "2027-12-17" \
+#         "docs/migration/2026-12-17-python-nginx-without-compiler.md"
+#
+#
 # --user-owned-dir DIR
 #
 #     Declares a directory that must exist and be owned by the www-data user,
@@ -212,6 +237,15 @@ declare -a commands_to_exec_after_deps=()
 
 # Directories that must exist and be owned by the www-data user
 declare -a user_owned_directories=()
+
+# Compiler deprecation (--deprecate-compilers UNTIL_DATE GUIDE)
+declare compiler_deprecation_until=""
+declare compiler_deprecation_guide=""
+# Where the first compile of a consumer's build step records what was compiled.
+# Lives inside /container: www-data-owned (so a build running as www-data can
+# write it), part of the image layer (so the boot can read it), and never a
+# mount target.
+declare compiler_deprecation_record="${CONTAINER_DIR}/compile-deprecation.record"
 
 # These flags will be prepended to the command-line arguments
 # to ensure that certain default templates are always registered.
@@ -463,6 +497,15 @@ while [[ "$#" -gt 0 ]]; do
         fi
         shift 2
         ;;
+    --deprecate-compilers)
+        if [[ -z "${2}" || -z "${3}" ]]; then
+            echo "[INSTALLER] Error: --deprecate-compilers requires a date and a migration guide." >&2
+            exit 1
+        fi
+        compiler_deprecation_until="${2}"
+        compiler_deprecation_guide="${3}"
+        shift 3
+        ;;
     *)
         shift
         ;;
@@ -524,6 +567,14 @@ REGISTRY_HEADER
     for user_owned_dir in "${user_owned_directories[@]}"; do
         printf 'user_owned_directories_registry+=(%q)\n' "$user_owned_dir"
     done
+
+    if [[ -n "${compiler_deprecation_until}" ]]; then
+        echo ""
+        echo "# --- 4. Record of the compiler deprecation (--deprecate-compilers) ---"
+        echo "# Lowercase on purpose: an internal path, not a template variable. The"
+        echo "# matching legacy.d layer reads it at boot and warns when the file exists."
+        printf 'container_compile_deprecation_record=%q\n' "${compiler_deprecation_record}"
+    fi
 } >> "$CONTAINER_INSTALLER_REGISTRY_SCRIPT"
 
 echo "[INSTALLER] Installer registry script generated successfully."
@@ -714,6 +765,161 @@ $(if [[ -n "${scripts_wrap_www_data[$script_path]}" ]]; then
 WRAPPER
         chmod +x "${script_path}"
     done
+fi
+
+# -----------------------------------------------------------------
+# Compiler deprecation wrappers
+# -----------------------------------------------------------------
+# See the --deprecate-compilers flag at the top of this file. The drivers are
+# found by NAME in /usr/bin: that covers every alias (gcc, x86_64-linux-gnu-gcc,
+# gcc-14, cc, c++, g++, …) on every architecture without hardcoding a compiler
+# version. Each wrapper points at the real driver (symlinks resolved), stored
+# under the "_" prefix like every wrapped original. It all happens in the build
+# step that installed the packages, so the drivers are stored once.
+if [[ -n "${compiler_deprecation_until}" ]]; then
+    echo "[INSTALLER] Wrapping the compiler drivers (deprecated, the image stops shipping them on ${compiler_deprecation_until})"
+    # Two phases, because the names alias ONE driver (gcc -> gcc-14 ->
+    # x86_64-linux-gnu-gcc-14): every name is resolved BEFORE the first driver
+    # is moved — afterwards the other names would be dangling symlinks, and the
+    # moved driver's own (versioned) name would be gone from the directory.
+    declare compiler_path compiler_name compiler_real compiler_hidden
+    declare -a compiler_names=() compiler_reals=()
+    declare wrapped_count=0
+    for compiler_path in /usr/bin/*; do
+        compiler_name="${compiler_path##*/}"
+        [[ "${compiler_name}" =~ ^([a-z0-9_]+-linux-gnu-)?(gcc|g\+\+|cc|c\+\+)(-[0-9.]+)?$ ]] || continue
+        [ -e "${compiler_path}" ] || continue
+        # The symlink chain is followed by hand and canonicalized without
+        # requiring the final component to exist, so the lookup stays correct
+        # even for a driver an earlier installer run already moved.
+        compiler_real="${compiler_path}"
+        while [ -L "${compiler_real}" ]; do
+            compiler_target="$(readlink "${compiler_real}")"
+            case "${compiler_target}" in
+                /*) compiler_real="${compiler_target}" ;;
+                *)  compiler_real="${compiler_real%/*}/${compiler_target}" ;;
+            esac
+        done
+        compiler_real="$(realpath -m "${compiler_real}")"
+        compiler_names+=("${compiler_path}")
+        compiler_reals+=("${compiler_real}")
+    done
+    for compiler_index in "${!compiler_names[@]}"; do
+        compiler_path="${compiler_names[${compiler_index}]}"
+        compiler_real="${compiler_reals[${compiler_index}]}"
+        compiler_hidden="${compiler_real%/*}/_${compiler_real##*/}"
+        [ -e "${compiler_hidden}" ] || mv "${compiler_real}" "${compiler_hidden}"
+        rm -f "${compiler_path}"
+        cat > "${compiler_path}" <<COMPILER_WRAPPER
+#!/bin/_bash
+        # ==========================================================================
+        # AUTO-GENERATED WRAPPER — compiler deprecation — DO NOT EDIT
+        # ==========================================================================
+        # This file was generated by the container installer script at build time.
+        # The original compiler driver was moved to:
+        #   ${compiler_hidden}
+        #
+        # This image ships its C/C++ compiler only until ${compiler_deprecation_until}.
+        # A consumer's build step that compiles something from source is deprecated.
+        # The FIRST compile records what was compiled in
+        #   ${compiler_deprecation_record}
+        # — the matching legacy.d layer reads it at every container start and warns
+        # until the image no longer ships the compiler. When possible, the warning is
+        # also printed into the build log.
+        # Migration guide: ${compiler_deprecation_guide}
+        #
+        # container_compiler_wrapper_selfcheck is set only by the installer, right
+        # after it generated this file, to verify the wrapper without that call
+        # counting as the first compile.
+        # ==========================================================================
+
+        if [ -z "\${container_compiler_wrapper_selfcheck:-}" ] && [ ! -e "${compiler_deprecation_record}" ]; then
+            mkdir -p "\$(dirname "${compiler_deprecation_record}")" 2>/dev/null || true
+
+            # Who called the compiler. PPID 0 means this wrapper IS PID 1: the
+            # build step's shell executed the compiler as its last command.
+            caller=""
+            if [ "\${PPID}" != "0" ]; then
+                caller="\$(tr '\0' ' ' </proc/\${PPID}/cmdline 2>/dev/null | tr -s ' \t\n' ' ' | cut -c1-120)"
+            fi
+            caller="\${caller:-the build step itself (its shell executed the compiler)}"
+
+            # The compiled package, from the compiler's working directory: pip and uv
+            # build in the unpacked source directory, which carries the name in
+            # PKG-INFO (every sdist) or pyproject.toml. The directory name is the
+            # fallback (pip appends a hash to it).
+            cwd="\$(readlink /proc/self/cwd 2>/dev/null)"
+            package=""
+            if [ -r "\${cwd}/PKG-INFO" ]; then
+                package="\$(sed -n 's/^Name: //p' "\${cwd}/PKG-INFO" 2>/dev/null | head -1 | tr -d '\r')"
+            fi
+            if [ -z "\${package}" ] && [ -r "\${cwd}/pyproject.toml" ]; then
+                package="\$(grep -m1 -E '^[[:space:]]*name[[:space:]]*=' "\${cwd}/pyproject.toml" 2>/dev/null | cut -d= -f2- | tr -d " \t\"'\r")"
+            fi
+            package="\${package:-\$(basename "\${cwd}" 2>/dev/null | sed -E 's/_[0-9a-f]{16,}\$//')}"
+            package="\$(printf '%s' "\${package}" | cut -c1-80)"
+
+            # The build step: the command of PID 1 in a Docker build. When runc is
+            # PID 1, the top-most process below it is the build step's shell.
+            step="\$(tr '\0' ' ' </proc/1/cmdline 2>/dev/null | tr -s ' \t\n' ' ' | cut -c1-200)"
+            case "\${step}" in
+                ""|"runc init"*)
+                    top="\${PPID}"; p="\${PPID}"
+                    while [ "\${p}" -gt 1 ] 2>/dev/null; do
+                        pp="\$(sed 's/^.*) //' "/proc/\${p}/stat" 2>/dev/null)"
+                        pp="\${pp#* }"; pp="\${pp%% *}"
+                        [ -n "\${pp}" ] && [ "\${pp}" -gt 1 ] 2>/dev/null || break
+                        top="\${p}"; p="\${pp}"
+                    done
+                    step="\$(tr '\0' ' ' </proc/\${top}/cmdline 2>/dev/null | tr -s ' \t\n' ' ' | cut -c1-200)"
+                    ;;
+            esac
+
+            {
+                echo "compiler: \$(basename "\${0}")"
+                echo "package: \${package:-unknown}"
+                echo "caller: \${caller:-unknown}"
+            } > "${compiler_deprecation_record}" 2>/dev/null || true
+
+            # Where the warning goes. Best effort, see the installer flag: a process
+            # below PID 1 that may write to PID 1's stderr (root builds; a non-root
+            # build gets "permission denied" on the runtime's pipe) writes there,
+            # because build tools like uv swallow the compiler's own output when the
+            # build succeeds. PID 1 itself already holds the build log as its stderr.
+            # The redirection lives in a group, so a failure neither touches this
+            # shell's stderr nor ends it.
+            out=2
+            if [ "\${PPID}" != "0" ] && { exec 3>>/proc/1/fd/2; } 2>/dev/null; then out=3; fi
+            echo "[DEPRECATION] A package is being compiled from source (\$(basename "\${0}"), package: \${package:-unknown})." >&"\${out}"
+            echo "[DEPRECATION] Called by: \${caller:-unknown}" >&"\${out}"
+            echo "[DEPRECATION] Build step: \${step:-unknown}" >&"\${out}"
+            echo "[DEPRECATION] This image ships a compiler only until ${compiler_deprecation_until} — after that, this build step fails." >&"\${out}"
+            echo "[DEPRECATION] Fix: install the compiler in the stage that compiles (apt-get update && apt-get install -y --no-install-recommends build-essential)." >&"\${out}"
+            echo "[DEPRECATION] Migration guide: ${compiler_deprecation_guide}" >&"\${out}"
+        fi
+
+        exec -a "\${0}" "${compiler_hidden}" "\$@"
+COMPILER_WRAPPER
+        chmod 755 "${compiler_path}"
+        # A wrapper that does not run would break every build using this image.
+        # Catch it here, in the build of the image, where it can be fixed.
+        # `env` executes the file directly, without a shell in between: bash
+        # would silently fall back to running a file without a valid shebang
+        # as a shell script — hiding exactly the kind of defect (an indented
+        # first line) that makes every other program fail with "Exec format
+        # error". The internal switch keeps this very call from counting as
+        # "the first compile" (it must neither write the record nor warn).
+        if ! env container_compiler_wrapper_selfcheck=1 "${compiler_path}" --version >/dev/null 2>&1; then
+            echo "[INSTALLER] Error: the compiler wrapper '${compiler_path}' does not execute '${compiler_hidden}'." >&2
+            exit 1
+        fi
+        wrapped_count=$((wrapped_count + 1))
+    done
+    if [ "${wrapped_count}" -eq 0 ]; then
+        echo "[INSTALLER] Warning: --deprecate-compilers found no compiler drivers in /usr/bin — nothing was wrapped." >&2
+    else
+        echo "[INSTALLER] Wrapped ${wrapped_count} compiler driver name(s), each verified to run."
+    fi
 fi
 
 # Ensure /bin/sh always resolves through our wrapped bash

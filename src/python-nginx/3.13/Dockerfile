@@ -13,6 +13,16 @@ ENV PATH="/container/bin:$PATH"
 
 # Use the installer to add Python's package manager and venv tool.
 # Also ensure net-tools is installed for some legacy networking commands if needed.
+#
+# DEPRECATED: the C/C++ toolchain (build-essential, python3-dev, ~250 MB).
+# Nothing in this image uses it. It used to arrive unasked for, as a Recommends
+# of python3-pip, and made `pip install` able to compile a package that has no
+# wheel for the platform. It stays for a grace period so such builds keep
+# working, but it is listed explicitly now and its compilers are wrapped
+# (--deprecate-compilers): a build step that compiles is told at build time
+# (when it runs as root) and at every container start. On 2027-12-17 the three
+# flag lines below go — the image then builds without a compiler.
+# Guide: docs/migration/2026-12-17-python-nginx-without-compiler.md
 RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lib,target=/var/lib/apt,sharing=locked\
     --mount=type=bind,from=common,source=v1,target=/tmp/installer \
@@ -26,6 +36,10 @@ RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
       --env-wrap "/opt/venv/bin/python" \
       --env-wrap "/opt/venv/bin/pip" \
       --www-data-wrap "/opt/venv/bin/pip" \
+      --add-dependency "build-essential" \
+      --add-dependency "python3-dev" \
+      --deprecate-compilers "2027-12-17" \
+        "docs/migration/2026-12-17-python-nginx-without-compiler.md" \
       --tpl "gunicorn-conf" \
         --source "/container/templates/python/gunicorn.conf.py" \
         --target "/etc/gunicorn.conf.py"

@@ -19,22 +19,43 @@
 // Containers that need no network start with --network none (hermetic inputs
 // rule 5); the `network` field selects a dedicated Docker network instead.
 //
+// The optional `mounts` field (04-02-build-and-environment.md "Mounts") is an
+// array of { type: 'bind', source, target, readOnly? } or
+// { type: 'volume', name, target, readOnly? }. A bind source must be a
+// directory the suite created under its temporary directory (a path under the
+// operating system's temporary directory whose name carries the suite's
+// nl-test- prefix — the createConsumerSetup() directory is such a directory);
+// a source inside the repository checkout is rejected: a bind mount from the
+// checkout leaks the host user id and umask, and lets a chown change the
+// checkout. For a volume the helper creates the volume when it does not
+// exist, registers it for cleanup, and gives it the suite label
+// nl-test.suite=<label> and the name nl-test-vol-<file id>-<slug>-<n>
+// (01-01-contracts-and-stability.md "The label and tag namespace").
+//
 // Stable surface (01-01-contracts-and-stability.md): this module exports
 // exactly startDetached(spec), runAttached(spec), exec(handle, cmd, options),
 // remove(handle) and removeLeftovers(label).
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { pollUntil } from './wait.mjs';
 
 const CONTAINER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+// Resolved, because os.tmpdir() can itself be reached through a symlink; the
+// comparison below must not depend on that.
+const TEMP_ROOT = fs.realpathSync(os.tmpdir());
 const slugCounters = new Map();
+const volumeCounters = new Map();
 
 /**
  * Starts a container in the background and returns a handle.
  *
  * @param {{ image: string, name: string, cmd?: string[], env?: Record<string, string>,
- *           custom?: unknown, network?: string }} spec
+ *           custom?: unknown, network?: string, mounts?: MountSpec[] }} spec
  *   - `cmd` is the container command as an argument array; without `cmd` the
  *     image command runs.
  *   - `env` adds environment variables.
@@ -42,11 +63,14 @@ const slugCounters = new Map();
  *     created container before it starts.
  *   - `network` selects a Docker network; without it the container starts with
  *     --network none.
+ *   - `mounts` adds bind mounts of suite-created directories and suite volumes
+ *     (see "Mounts" below and 04-02-build-and-environment.md).
  * @returns {Promise<{ name: string, image: string }>} the handle; bootLog()
  *   reads the collected streams from it.
  */
 export async function startDetached(spec) {
-  const { args, name, image } = createArgs(spec);
+  const mountArgs = await resolveMountArgs(spec?.mounts);
+  const { args, name, image } = createArgs(spec, mountArgs);
   await dockerOrThrow(['create', ...args], `docker create failed for ${name}`);
   register({ kind: 'container', name });
   if (spec.custom !== undefined) await copyIn(name, spec.custom);
@@ -87,12 +111,13 @@ export async function startDetached(spec) {
  * `cmd` is required (the container command is the subject of these runs).
  *
  * @param {{ image: string, name: string, cmd: string[], env?: Record<string, string>,
- *           custom?: unknown, network?: string }} spec
+ *           custom?: unknown, network?: string, mounts?: MountSpec[] }} spec
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
  */
 export async function runAttached(spec) {
   if (spec?.cmd === undefined) throw new TypeError('runAttached: cmd is required (the container command as an argument array)');
-  const { args, name } = createArgs(spec);
+  const mountArgs = await resolveMountArgs(spec?.mounts);
+  const { args, name } = createArgs(spec, mountArgs);
   await dockerOrThrow(['create', ...args], `docker create failed for ${name}`);
   register({ kind: 'container', name });
   if (spec.custom !== undefined) await copyIn(name, spec.custom);
@@ -170,7 +195,7 @@ export async function removeLeftovers(label) {
 // internals
 // ---------------------------------------------------------------------------
 
-function createArgs(spec) {
+function createArgs(spec, mountArgs = []) {
   if (!spec || typeof spec.image !== 'string' || spec.image === '') {
     throw new TypeError('startDetached/runAttached: spec.image is required');
   }
@@ -190,10 +215,140 @@ function createArgs(spec) {
     // build or an explicit --image override; a missing image must fail fast.
     '--pull', 'never',
   ];
+  args.push(...mountArgs);
   for (const [key, value] of Object.entries(spec.env ?? {})) args.push('-e', `${key}=${value}`);
   args.push(spec.image);
   if (spec.cmd !== undefined) args.push(...spec.cmd.map((part) => String(part)));
   return { args, name, image: spec.image };
+}
+
+// ---------------------------------------------------------------------------
+// mounts (04-02-build-and-environment.md "Mounts")
+// ---------------------------------------------------------------------------
+
+/**
+ * @typedef {Object} MountSpec
+ * @property {'bind'|'volume'} type
+ * @property {string} [source] - bind: an absolute path of a directory the
+ *   suite created under its temporary directory (never inside the checkout)
+ * @property {string} [name] - volume: the slug of the suite volume; the helper
+ *   mounts it as nl-test-vol-<file id>-<slug>-<n> and creates the volume with
+ *   the suite label when it does not exist
+ * @property {string} target - the mount point inside the container
+ * @property {boolean} [readOnly]
+ */
+
+/**
+ * Validates the declared mounts and turns them into `--mount` arguments,
+ * creating declared volumes that do not exist yet (registered for cleanup).
+ * Must run before `docker create`, so a rejected mount or a failed volume
+ * creation fails the contract before any container exists.
+ *
+ * @param {MountSpec[]|undefined} mounts
+ * @returns {Promise<string[]>} the `--mount` argument pairs (possibly empty)
+ */
+async function resolveMountArgs(mounts) {
+  if (mounts === undefined) return [];
+  if (!Array.isArray(mounts)) {
+    throw new TypeError('mounts must be an array of { type, source|name, target, readOnly? }');
+  }
+  const args = [];
+  for (const [index, mount] of mounts.entries()) {
+    if (!mount || typeof mount !== 'object' || Array.isArray(mount)) {
+      throw new TypeError(`mounts[${index}] must be an object of { type, source|name, target, readOnly? }`);
+    }
+    if (mount.readOnly !== undefined && typeof mount.readOnly !== 'boolean') {
+      throw new TypeError(`mounts[${index}]: readOnly must be a boolean`);
+    }
+    const readOnly = mount.readOnly === true ? ',readonly' : '';
+    if (mount.type === 'bind') {
+      const source = bindSourceToMount(mount.source, index);
+      assertTarget(mount.target, index);
+      args.push('--mount', `type=bind,source=${source},target=${mount.target}${readOnly}`);
+    } else if (mount.type === 'volume') {
+      assertVolumeSlug(mount.name, index);
+      assertTarget(mount.target, index);
+      const volume = await ensureVolume(mount.name);
+      args.push('--mount', `type=volume,source=${volume},target=${mount.target}${readOnly}`);
+    } else {
+      throw new TypeError(`mounts[${index}]: type must be "bind" or "volume", got ${JSON.stringify(mount.type)}`);
+    }
+  }
+  return args;
+}
+
+/**
+ * Validates a bind source: an absolute path of an existing directory under
+ * the operating system's temporary directory whose name carries the suite's
+ * nl-test- prefix — the namespace every suite-created temporary directory
+ * uses (createConsumerSetup() dirs, the runner's run dir). A source inside
+ * the repository checkout is rejected: a bind mount from the checkout leaks
+ * the host user id and umask, and lets a chown change the checkout itself.
+ */
+function bindSourceToMount(source, index) {
+  if (typeof source !== 'string' || source === '') {
+    throw new TypeError(`mounts[${index}]: a bind mount needs a source path`);
+  }
+  if (!path.isAbsolute(source)) {
+    throw new TypeError(`mounts[${index}]: bind source ${JSON.stringify(source)} must be an absolute path`);
+  }
+  let real;
+  try {
+    real = fs.realpathSync(path.resolve(source));
+  } catch {
+    throw new TypeError(`mounts[${index}]: bind source ${JSON.stringify(source)} does not exist (the suite must create the directory before it declares the mount)`);
+  }
+  if (!fs.statSync(real).isDirectory()) {
+    throw new TypeError(`mounts[${index}]: bind source ${JSON.stringify(real)} must be a directory`);
+  }
+  if (real === REPO_ROOT || real.startsWith(REPO_ROOT + path.sep)) {
+    throw new TypeError(`mounts[${index}]: bind source ${JSON.stringify(real)} is inside the repository checkout — files enter containers as a copy (the custom field), the only bind mounts are directories the suite created under its temporary directory`);
+  }
+  if (real === TEMP_ROOT || !real.startsWith(TEMP_ROOT + path.sep)) {
+    throw new TypeError(`mounts[${index}]: bind source ${JSON.stringify(real)} must be a directory the suite created under its temporary directory (${TEMP_ROOT})`);
+  }
+  if (!path.basename(real).startsWith('nl-test-')) {
+    throw new TypeError(`mounts[${index}]: bind source ${JSON.stringify(real)} must carry the suite's nl-test- temporary-directory prefix (the createConsumerSetup() directory is such a directory)`);
+  }
+  return real;
+}
+
+function assertTarget(target, index) {
+  if (typeof target !== 'string' || !target.startsWith('/')) {
+    throw new TypeError(`mounts[${index}]: target must be an absolute container path, got ${JSON.stringify(target)}`);
+  }
+}
+
+function assertVolumeSlug(name, index) {
+  if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) {
+    throw new TypeError(`mounts[${index}]: a volume mount needs a name (slug) matching [A-Za-z0-9][A-Za-z0-9_.-]*, got ${JSON.stringify(name)}`);
+  }
+}
+
+/**
+ * Returns the suite volume for a slug, creating it with the suite label when
+ * it does not exist, and registers it for cleanup. The name follows the
+ * namespace table of 01-01-contracts-and-stability.md:
+ * nl-test-vol-<file id>-<slug>-<n>.
+ */
+async function ensureVolume(slug) {
+  const label = suiteLabel();
+  const fileId = process.env.NL_TEST_FILE_ID ?? '0';
+  if (!/^\d+$/.test(fileId)) {
+    throw new Error(`invalid NL_TEST_FILE_ID: ${JSON.stringify(fileId)} (expected a non-negative integer)`);
+  }
+  const next = (volumeCounters.get(slug) ?? 0) + 1;
+  volumeCounters.set(slug, next);
+  const name = `nl-test-vol-${fileId}-${slug}-${next}`;
+  const inspect = await runDocker(['volume', 'inspect', name]);
+  if (inspect.exitCode !== 0) {
+    await dockerOrThrow(
+      ['volume', 'create', '--label', `nl-test.suite=${label}`, name],
+      `docker volume create failed for ${name}`,
+    );
+  }
+  register({ kind: 'volume', name });
+  return name;
 }
 
 function nextContainerName(slug, label) {

@@ -29,11 +29,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REGISTRY, EXCLUSIONS } from './registry.mjs';
 
-// The gate switch (rule 5): false runs the ledger report-only — every missing
-// and broken mapping is listed as diagnostics and does not fail the run.
-// ONE-LINE CHANGE: phase 2a (task 2a.11) sets GATE to true to make the ledger
-// a gate; from then on a missing mapping fails the run.
-const GATE = false;
+// The gate switch (rule 5): true makes the ledger a gate — every missing and
+// broken mapping fails the run (phase 2a, task 2a.11: S4). Set it back to
+// false only while a phase deliberately ships contracts without their
+// registry entries; from phase 2a on the gate stays on.
+const GATE = true;
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SOURCE_DIRS = [

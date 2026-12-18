@@ -90,7 +90,7 @@ Every task writes one contract file per [`04-04-migration-contracts.md`](04-04-m
 
 ## Phase 3 — Feature contracts by area
 
-> **Status (2026-12-18):** The 41 feature contracts are written; an independent review approved them with findings; the findings are being applied. Six mismatches between documentation and images were decided by the maintainer (D24 to D29), and the contracts are aligned with the decisions.
+> **Status (2026-12-18):** Tasks 3.1.1 to 3.11.2 are done; the 40 contract files are committed. An independent review approved them with findings, and the findings are applied. The CI-side run is open until the maintainer pushes the branch.
 
 Eleven sub-phases. Their files are disjoint, so the sub-phases can run in parallel. Every task writes the contract file named in the row of [`04-05-feature-coverage.md`](04-05-feature-coverage.md), from the documentation pointer in that row.
 

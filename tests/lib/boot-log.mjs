@@ -18,13 +18,58 @@
 // line. Phrases are stable literal substrings, never complete lines and never
 // regular expressions.
 //
+// Observation mode (phase 4, the compare mode's warning report): when the
+// environment variable NL_TEST_OBSERVED_WARNINGS names a file, every line this
+// module classifies — through warningLines(), including the calls
+// assertWarningSet() makes internally — is recorded in a module-level list,
+// and the recorded lines are appended to that file at process exit, one JSON
+// object per line: { stream, line }. The runner sets the variable per contract
+// file and stores the lines in its --report entries as observedWarnings; the
+// compare mode reads them from there, so the warning report classifies lines
+// identically to the contract assertions. Without the variable nothing is
+// recorded and nothing is written: a contract file run directly with
+// `node --test` behaves exactly as before. Exact duplicates are recorded once
+// — a line classified repeatedly (a direct warningLines() call and an
+// assertWarningSet() call on the same log) is one observation, not two.
+//
 // Stable surface (01-01-contracts-and-stability.md): this module exports
 // exactly bootLog(handle), warningLines(log) and assertWarningSet(log, phrases).
 
 import { AssertionError } from 'node:assert/strict';
+import fs from 'node:fs';
 
 // JavaScript \w is exactly [A-Za-z0-9_], so \b is the ASCII word boundary.
 const MARKER_PATTERN = /\b(?:Warning|WARNING|Error|ERROR|deprecated)\b/;
+
+// The observation target: the file NL_TEST_OBSERVED_WARNINGS names, read once
+// at import. null — the usual case — disables the whole observation mode.
+const OBSERVED_FILE = process.env.NL_TEST_OBSERVED_WARNINGS ?? null;
+const observedLines = [];
+const observedKeys = new Set();
+
+if (OBSERVED_FILE !== null) {
+  process.on('exit', () => {
+    if (observedLines.length === 0) return;
+    try {
+      fs.appendFileSync(
+        OBSERVED_FILE,
+        `${observedLines.map((entry) => JSON.stringify(entry)).join('\n')}\n`,
+      );
+    } catch {
+      // A write at process exit must never fail the process; the runner treats
+      // a missing or unreadable file as "no observed warnings".
+    }
+  });
+}
+
+/** Records one classified line for the observation file (exact duplicates once). */
+function recordObserved(entry) {
+  if (OBSERVED_FILE === null) return;
+  const key = `${entry.stream}\u0000${entry.line}`;
+  if (observedKeys.has(key)) return;
+  observedKeys.add(key);
+  observedLines.push(entry);
+}
 
 /**
  * Returns the boot log a startDetached() handle has collected so far, as two
@@ -55,7 +100,11 @@ export function warningLines(log) {
     const text = typeof log?.[stream] === 'string' ? log[stream] : '';
     for (const rawLine of text.split('\n')) {
       const line = rawLine.replace(/\r$/, '');
-      if (MARKER_PATTERN.test(line)) classified.push({ stream, line });
+      if (MARKER_PATTERN.test(line)) {
+        const entry = { stream, line };
+        classified.push(entry);
+        recordObserved(entry);
+      }
     }
   }
   return classified;

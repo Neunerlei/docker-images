@@ -25,6 +25,14 @@
 // spares the containers of failed contracts and names them in the failure
 // output. Resources of other suites (a different label, or the previous suite
 // generation) are never touched.
+//
+// --report <path> additionally writes one JSON object to the path after the
+// run: { label, builds, files: [{ file, kind, builds, tests, diagnostics,
+// observedWarnings }] } — one entry per run unit file and contract file, the
+// tests with name, status, message and skip reason, and, for contracts, the
+// warning lines boot-log.mjs observed through NL_TEST_OBSERVED_WARNINGS. The
+// path must lie outside the repository checkout; a path inside it is a setup
+// error. The option does not change the exit code; --list ignores it.
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -53,6 +61,7 @@ async function main() {
     options = parseArgs(process.argv.slice(2));
     for (const build of options.builds) resolveBuild(build);
     for (const build of options.images.keys()) resolveBuild(build);
+    if (options.report !== null) options.report = assertReportPathOutsideCheckout(options.report);
   } catch (error) {
     return setupError(error.message);
   }
@@ -102,6 +111,17 @@ async function main() {
     return setupError(`the docker CLI or daemon is not available:\n${(dockerCheck.stderr || dockerCheck.stdout).trim()}`);
   }
 
+  // The report path must be writable before anything runs: a run whose report
+  // cannot be written is a setup error, not a surprise after the results.
+  // --list ignores the option and returns above.
+  if (options.report !== null) {
+    try {
+      assertReportWritable(options.report);
+    } catch (error) {
+      return setupError(`--report ${options.report}: ${error.message}`);
+    }
+  }
+
   let files;
   let headers;
   try {
@@ -126,6 +146,10 @@ async function main() {
 
   const runDir = fs.mkdtempSync(path.join(os.tmpdir(), `nl-test-run-${label}-`));
   const registryByFile = new Map(selected.map((file, index) => [file, path.join(runDir, `registry-${index}.jsonl`)]));
+  // Per contract file, the file boot-log.mjs appends its observed warning
+  // lines to at process exit (NL_TEST_OBSERVED_WARNINGS); the lines land in
+  // the --report entries as observedWarnings.
+  const observedByFile = new Map(selected.map((file, index) => [file, path.join(runDir, `observed-${index}.jsonl`)]));
   const timings = { buildMs: 0, testMs: 0 };
   try {
     // Leftover sweep: a crashed earlier run leaves nothing behind. Only
@@ -239,6 +263,7 @@ async function main() {
             ...childEnv,
             NL_TEST_REGISTRY: registryByFile.get(file),
             NL_TEST_FILE_ID: String(fileIdByFile.get(file)),
+            NL_TEST_OBSERVED_WARNINGS: observedByFile.get(file),
           });
           await cleanupAfterFile(result, { keep: options.keep && result.failed, label, image: cleanupImage });
           results.push(result);
@@ -259,7 +284,19 @@ async function main() {
     const keptContainers = results.flatMap((result) => (options.keep && result.failed && result.keptContainers ? result.keptContainers : []));
     await sweepAtEnd(label, keptContainers);
 
-    return exitCodeOf(results, options, timings);
+    const code = exitCodeOf(results, options, timings);
+    // The report is written after the summary, and never changes the exit code
+    // the results produced. A report that cannot be written is a setup error:
+    // the run must not pretend the requested report exists.
+    if (options.report !== null) {
+      try {
+        writeReport(options.report, { label, builds: selection, results });
+      } catch (error) {
+        process.stderr.write(`the report could not be written to ${options.report}: ${error?.message ?? error}\nexit code 2 (setup error)\n`);
+        return 2;
+      }
+    }
+    return code;
   } catch (error) {
     if (error?.setupError) return setupError(error.message);
     throw error;
@@ -273,7 +310,7 @@ async function main() {
 // ---------------------------------------------------------------------------
 
 function parseArgs(argv) {
-  const options = { builds: [], images: new Map(), noBuild: false, only: [], sourceImage: null, keep: false, list: false, parallel: 1 };
+  const options = { builds: [], images: new Map(), noBuild: false, only: [], sourceImage: null, keep: false, list: false, parallel: 1, report: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => {
@@ -306,6 +343,7 @@ function parseArgs(argv) {
       case '--source-image': options.sourceImage = value(); break;
       case '--keep': options.keep = true; break;
       case '--list': options.list = true; break;
+      case '--report': options.report = value(); break;
       case '--parallel': {
         const parsed = Number(value());
         if (!Number.isInteger(parsed) || parsed < 1) throw new Error('--parallel expects a positive integer');
@@ -662,6 +700,7 @@ async function runContractFile(file, env) {
   result.parsedFailures = parsedFailures;
   result.exitCode = exitCode;
   result.stderrText = stderrText;
+  result.observedWarnings = readObservedWarnings(env.NL_TEST_OBSERVED_WARNINGS);
   return result;
 }
 
@@ -1022,6 +1061,99 @@ function rerunBuild(result, options) {
 
 function shellQuote(text) {
   return /\s/.test(text) ? `'${text.replaceAll("'", `'\\''`)}'` : text;
+}
+
+// ---------------------------------------------------------------------------
+// --report (the JSON report one run wrote; the compare mode reads it)
+// ---------------------------------------------------------------------------
+
+/**
+ * Rejects a report path inside the repository checkout (a setup error) and
+ * returns the resolved absolute path. Both the checkout and the report path
+ * are compared through their real paths when they exist, so a symlinked
+ * checkout cannot hide the containment.
+ */
+function assertReportPathOutsideCheckout(reportPath) {
+  let absolute = path.resolve(reportPath);
+  let checkoutRoot = REPO_ROOT;
+  try { absolute = fs.realpathSync(absolute); } catch { /* not created yet */ }
+  try { checkoutRoot = fs.realpathSync(REPO_ROOT); } catch { /* keep lexical */ }
+  for (const root of [REPO_ROOT, checkoutRoot]) {
+    if (absolute === root || absolute.startsWith(root + path.sep)) {
+      throw new Error(`the report path must be outside the repository checkout (${REPO_ROOT})`);
+    }
+  }
+  return absolute;
+}
+
+/** Fails when an existing report file, or its parent directory, is not writable. */
+function assertReportWritable(reportPath) {
+  const absolute = path.resolve(reportPath);
+  let stat = null;
+  try {
+    stat = fs.statSync(absolute);
+  } catch {
+    // does not exist yet; the parent directory decides writability
+  }
+  if (stat !== null) {
+    if (stat.isDirectory()) throw new Error('the path is an existing directory');
+    fs.accessSync(absolute, fs.constants.W_OK);
+    return;
+  }
+  fs.accessSync(path.dirname(absolute), fs.constants.W_OK);
+}
+
+/**
+ * Writes the run's JSON report: { label, builds, files } with one entry per
+ * run unit file and contract file. `file` is the repository-relative path;
+ * `kind` is "unit" or "contract"; `tests` carries name, status, message and
+ * skipReason per test; contract entries additionally carry the warning lines
+ * boot-log.mjs observed (observedWarnings). Written after the run, when the
+ * results are final; never changes the exit code.
+ */
+function writeReport(reportPath, { label, builds, results }) {
+  const files = [];
+  for (const result of results) {
+    const kind = result.build !== undefined ? 'unit' : 'contract';
+    const entry = {
+      file: displayPath(result.file),
+      kind,
+      builds: kind === 'unit' ? [result.build] : result.header.builds,
+      tests: result.tests.map(({ name, status, message, skipReason }) => ({
+        name,
+        status,
+        message: message ?? null,
+        skipReason: skipReason ?? null,
+      })),
+      diagnostics: result.diagnostics ?? [],
+    };
+    if (kind === 'contract') entry.observedWarnings = result.observedWarnings ?? [];
+    files.push(entry);
+  }
+  fs.writeFileSync(reportPath, `${JSON.stringify({ label, builds, files }, null, 2)}\n`);
+}
+
+/**
+ * Reads the observed-warning file a contract child appended at exit
+ * (boot-log.mjs, NL_TEST_OBSERVED_WARNINGS): one JSON object per line,
+ * { stream, line }. A missing or unreadable file means "no observed warnings";
+ * malformed lines are reported and skipped.
+ */
+function readObservedWarnings(observedFile) {
+  if (!observedFile || !fs.existsSync(observedFile)) return [];
+  const warnings = [];
+  for (const line of fs.readFileSync(observedFile, 'utf8').split('\n')) {
+    if (line.trim() === '') continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (typeof parsed?.line === 'string' && (parsed.stream === 'stdout' || parsed.stream === 'stderr')) {
+        warnings.push({ stream: parsed.stream, line: parsed.line });
+      }
+    } catch {
+      process.stderr.write(`ignoring malformed observed-warning line: ${line.slice(0, 200)}\n`);
+    }
+  }
+  return warnings;
 }
 
 // ---------------------------------------------------------------------------

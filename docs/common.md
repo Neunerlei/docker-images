@@ -28,7 +28,7 @@ Each image doc keeps its own complete environment variable table and everything 
 
 ## The Smart Entrypoint
 
-All images share one entrypoint: `/container/entrypoint/entrypoint.sh`. It is a small orchestrator that sources utility functions, runs the numbered scripts in `/container/entrypoint/step.d/` in order, and finally `exec`s the container command. Each step builds on the previous ones — one step renders all NGINX templates, a later one sets up the runtime user, another runs your custom hooks.
+All images share one entrypoint: `/container/entrypoint/entrypoint.sh`. It is a small orchestrator that sources utility functions, runs the numbered scripts in `/container/entrypoint/step.d/` in order, and finally `exec`s the container command. Each step builds on the previous ones — one step renders all NGINX templates, a later one sets up the runtime user, another runs your custom hooks. When a step aborts the boot, the entrypoint prints the error and exits with code `1` — a container that never reaches its command fails visibly, not silently.
 
 The consequence of that design: **you configure the container with environment variables, not by rebuilding it.** The entrypoint reads the environment on every boot, renders every config file from templates, and starts the services under [Supervisor](#supervisor-and-fatal-failures). A single image therefore covers development and production, web and worker, without a code change — just different variables.
 
@@ -71,9 +71,9 @@ Multiple services behind one reverse proxy compose their public URL from three v
 |---|---|---|
 | `DOCKER_PROJECT_PATH` | Base path of the whole project group | `/project-alpha/` |
 | `DOCKER_SERVICE_PATH` | This service's sub-path (default `/`) | `/api/` |
-| `DOCKER_SERVICE_ABS_PATH` | Read-only combination of both | `/project-alpha/api/` |
+| `DOCKER_SERVICE_ABS_PATH` | Read-only combination of both | `/project-alpha/api` |
 
-The outer proxy routes on `SERVICE_PATH`; application code generates absolute links with `SERVICE_ABS_PATH`. Example: project at `/project-alpha`, API at `/api` → `DOCKER_PROJECT_PATH=/project-alpha`, `DOCKER_SERVICE_PATH=/api` → `ABS_PATH=/project-alpha/api/`.
+The outer proxy routes on `SERVICE_PATH`; application code generates absolute links with `SERVICE_ABS_PATH`. Example: project at `/project-alpha`, API at `/api` → `DOCKER_PROJECT_PATH=/project-alpha`, `DOCKER_SERVICE_PATH=/api` → `ABS_PATH=/project-alpha/api`.
 
 ## HTTP vs. HTTPS
 
@@ -149,7 +149,7 @@ custom/
 ├── env/            # *.env / *.env.sh variable declarations (loaded before services)
 ├── nginx/          # server-level snippets → /etc/nginx/snippets/…
 │   ├── global/     # http-level snippets
-│   └── location/   # root-location snippets (web/static mode)
+│   └── location/   # root-location snippets (runtime images, web mode)
 ├── certs/          # cert.pem + key.pem
 ├── entrypoint/     # startup hook scripts
 └── <runtime>/      # image-specific (php/, php/fpm/, …) — see the image docs
@@ -370,7 +370,9 @@ The runtime images add their own commands (env-wrapped CLIs like `php`, `python`
 
 ## Supervisor and Fatal Failures
 
-All services run under Supervisor. A process failing to start 3 times in quick succession is marked `FATAL`; an event listener then exits the whole container so a dead worker can never hide inside a healthy-looking container. Combine with `restart: unless-stopped` for self-healing.
+All services run under Supervisor, and `tini` — installed as a default dependency — is PID 1 of every image: it reaps orphaned processes and forwards the stop signals to Supervisor. A process failing to start 3 times in quick succession is marked `FATAL`; an event listener then exits the whole container so a dead worker can never hide inside a healthy-looking container. After such a fatal failure the container exits with code **`70`**; a clean `docker stop` still exits `0`. Combine with `restart: unless-stopped` for self-healing.
+
+Enabling the `init` option of Docker or compose (`init: true`) is harmless: Docker's own init becomes PID 1 and `tini` runs below it, so the stop signals and the exit code still travel the same path.
 
 ## Worker Mode
 

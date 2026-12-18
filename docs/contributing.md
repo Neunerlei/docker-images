@@ -718,6 +718,7 @@ server_name ${NGINX_SERVER_NAME};
 
 -   **The Bash Wrapper (`installer.sh`):** A wrapper script in `/bin/bash` is installed to automatically `source /etc/container-vars.sh`. This ensures that variables exported by `step.d/050-export-vars.sh` are available in `docker exec` sessions. Do not remove this "black magic."
 -   **Docker Build Cache:** The `Dockerfile` uses a single `RUN --mount` to copy the `_common` files. This means any change in `_common` will invalidate this layer. This is an intentional trade-off for simplicity. The `installer.sh` step is separate and will remain cached unless it changes.
+-   **PID 1:** `tini` is PID 1 of every image (installed by the installer as a default dependency); the container command `container/bin/run-supervisor` starts supervisord and owns the container exit code — `70` after a fatal program failure.
 
 ### File Discovery
 

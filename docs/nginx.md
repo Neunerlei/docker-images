@@ -90,7 +90,7 @@ The proxy is configured almost entirely through declarative environment variable
 | `NGINX_PROXY_CONNECT_TIMEOUT` | Sets `proxy_connect_timeout` in NGINX. This value defines the timeout for establishing a connection with a proxied server.                                                            | `5s`                                     |
 | `NGINX_PROXY_READ_TIMEOUT`    | Sets `proxy_read_timeout` in NGINX. This value defines the timeout for reading a response from a proxied server.                                                                      | `60s`                                    |
 | `NGINX_PROXY_SEND_TIMEOUT`    | Sets `proxy_send_timeout` in NGINX. This value defines the timeout for transmitting a request to a proxied server.                                                                    | `60s`                                    |
-| `NGINX_KEEPALIVE_TIMEOUT`     | Sets `keepalive_timeout` in NGINX. This value defines the timeout for keeping connections alive with clients. If omitted, automatically calculated based on the other TIMEOUT values. | (calculated)                             |
+| `NGINX_KEEPALIVE_TIMEOUT`     | Sets `keepalive_timeout` in NGINX. This value defines the timeout for keeping connections alive with clients. If omitted, the value is the sum of the proxy connect, send and read timeouts (`NGINX_PROXY_CONNECT_TIMEOUT` + `NGINX_PROXY_READ_TIMEOUT` + `NGINX_PROXY_SEND_TIMEOUT`), in seconds. | (calculated)                             |
 | `NGINX_RESOLVER`              | Sets the `resolver` directive in NGINX (DNS servers for dynamic upstream names — a variable in `proxy_pass`). Auto-detected from `/etc/resolv.conf`, see [NGINX DNS Resolution](./common.md#nginx-dns-resolution).                    | Auto-detected, fallback `127.0.0.11`     |
 | `NGINX_RESOLVER_VALID_TIMEOUT` | Sets the `valid=` parameter of the `resolver` directive: how long NGINX caches resolved DNS answers.                                                                                                                                  | `30s`                                    |
 | `NGINX_RESOLVER_TIMEOUT`      | Sets `resolver_timeout` in NGINX: how long NGINX waits for an answer from a DNS server.                                                                                                                                               | `5s`                                     |
@@ -182,7 +182,7 @@ A proxy key with a `PROXY_<KEY>_COMMAND` does not point at a sibling service: th
 * Any `PROXY_*_COMMAND` variable in the container environment selects proxy mode, exactly like `PROXY_*_CONTAINER`. The mode is decided from the container environment only, before custom env files load: a command that arrives only through `/container/custom/env/` does not switch the image into proxy mode — and outside proxy mode it has no effect (no defaults, no validation, no program). In a container that is already in proxy mode because of another proxy variable in its environment, such a command is supervised like any other proxy variable from an env file.
 * Supervisor runs the command as `www-data` (`gosu www-data <command>`), as a program named `proxy-<key>` with the key in lowercase — key `APP` becomes program `proxy-app`, rendered to `/etc/supervisor/conf.d/proxy-app.conf`. One program per key that has a command; several keys may have commands. The program autostarts and autorestarts (`startsecs=5`, `startretries=3`), its stdout/stderr goes to the container log, and it starts after nginx (no priority).
 * `PROXY_<KEY>_CONTAINER` defaults to `127.0.0.1` when a command is set and the variable is empty; an explicit value wins. `PROXY_<KEY>_PORT` is required then — an empty port aborts the boot (exit 1) with an error naming both variables, because nginx would otherwise proxy to port 80, which is nginx itself. nginx talks to the backend at `<PROXY_<KEY>_CONTAINER>:<port>`, which is `127.0.0.1:<port>` unless `PROXY_<KEY>_CONTAINER` is set.
-* `PROXY_<KEY>_STOP_WAIT_SECS` (default `10`) is rendered as the program's `stopwaitsecs`: how long the backend may finish after SIGTERM. It must be a plain integer without leading zeros — anything else aborts the boot with a named error.
+* `PROXY_<KEY>_STOP_WAIT_SECS` (default `10`) is rendered as the program's `stopwaitsecs`: how long the backend may finish after SIGTERM. It must be a plain integer without leading zeros — anything else aborts the boot with a named error (exit 1).
 * Two more boot-time checks abort with a named error (exit 1): command keys that differ only in case (`PROXY_APP_COMMAND` and `PROXY_App_COMMAND` — both would become the program `proxy-app`), and a command containing a line break (the program file is rendered line by line).
 * Docker sends `SIGKILL` 10 seconds after `SIGTERM` by default, so `stop_grace_period` must be raised **above** `PROXY_<KEY>_STOP_WAIT_SECS`, or the graceful stop never takes effect.
 * A `%` in the command is passed through literally — the image escapes it to `%%` for supervisor's `%(name)s` interpolation — so commands like `date +%s` work as written.
@@ -371,11 +371,13 @@ proxy_cache_valid 200 10m;
 proxy_cache_key "$scheme$request_method$host$request_uri";
 ```
 
-##### 1.3 Root Location Snippets (Static Mode Only) `MARKER-AWARE` `TEMPLATES`
+##### 1.3 Root Location Snippets (Runtime Images Only) `MARKER-AWARE` `TEMPLATES`
 
-When running in `static` mode, you can add custom snippets directly to the root location block. This is useful for SPAs that require specific routing rules or custom headers.
+Snippets in `nginx/location/` are included in the root `location /` block of the **runtime images** (`php-nginx`, `node-nginx`, `python-nginx`). This is useful for SPAs that require specific routing rules or custom headers.
 
-**Note:** You cannot override the `try_files` directive from here. Use the `NGINX_TRY_FILES` environment variable instead.
+**The plain nginx image does not include them.** Its static-mode template renders only the `root` and `try_files` directives — there is no root `location` block that could include a snippet. A snippet in `nginx/location/` is still rendered to `/etc/nginx/snippets/location.d/`, but nothing includes it there; on the nginx image, use the server-level snippets (`nginx/`) or the `NGINX_TRY_FILES` environment variable instead.
+
+**Note:** You cannot override the `try_files` directive from a root-location snippet. Use the `NGINX_TRY_FILES` environment variable instead.
 
 **Directory structure:**
 

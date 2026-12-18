@@ -68,7 +68,7 @@ Dev-only: with `ENVIRONMENT=development` and `/container/custom` mounted, step 0
 | `NGINX_PROXY_CONNECT_TIMEOUT` | `5s` | Backend connect timeout (php-nginx: `fastcgi_connect_timeout`). |
 | `NGINX_PROXY_READ_TIMEOUT` | `60s` | Response read timeout (php-nginx: `fastcgi_read_timeout`). |
 | `NGINX_PROXY_SEND_TIMEOUT` | `60s` | Request send timeout (php-nginx: `fastcgi_send_timeout`). |
-| `NGINX_KEEPALIVE_TIMEOUT` | (calculated) | Derived from the other timeouts if unset. |
+| `NGINX_KEEPALIVE_TIMEOUT` | (calculated) | If omitted, the value is the sum of the proxy connect, send and read timeouts, in seconds. |
 | `NGINX_RESOLVER` | auto-detected | DNS servers for dynamic upstream names (see [NGINX DNS resolution](#nginx-dns-resolution)); detected from `/etc/resolv.conf` each boot, fallback `127.0.0.11`. Space-separated list = multiple servers. |
 | `NGINX_RESOLVER_VALID_TIMEOUT` | `30s` | `valid=` cache TTL for resolved addresses. |
 | `NGINX_RESOLVER_TIMEOUT` | `5s` | DNS query timeout (`resolver_timeout`). |
@@ -86,7 +86,7 @@ Multiple services behind one reverse proxy compose their public URL from:
 - `DOCKER_SERVICE_PATH` — this service's sub-path (`/api/`)
 - `DOCKER_SERVICE_ABS_PATH` (read-only) — both combined
 
-Outer proxy routes on `SERVICE_PATH`; application code generates links with `SERVICE_ABS_PATH`. Example: project at `/project-alpha`, API at `/api` → `DOCKER_PROJECT_PATH=/project-alpha`, `DOCKER_SERVICE_PATH=/api` → `ABS_PATH=/project-alpha/api/`.
+Outer proxy routes on `SERVICE_PATH`; application code generates links with `SERVICE_ABS_PATH`. Example: project at `/project-alpha`, API at `/api` → `DOCKER_PROJECT_PATH=/project-alpha`, `DOCKER_SERVICE_PATH=/api` → `ABS_PATH=/project-alpha/api`.
 
 ## HTTPS / SSL termination
 
@@ -109,7 +109,7 @@ custom/
 ├── env/            # *.env / *.env.sh variable declarations (loaded before services)
 ├── nginx/          # server-level snippets → /etc/nginx/snippets/…
 │   ├── global/     # http-level snippets
-│   ├── location/   # root-location snippets (web/static mode)
+│   ├── location/   # root-location snippets (runtime images, web mode)
 │   └── proxy/      # nginx image only: per-service snippets in proxy mode
 ├── certs/          # cert.pem + key.pem
 ├── entrypoint/     # startup hook scripts
@@ -192,7 +192,7 @@ All services run under Supervisor. Apply changed configs without a container res
 docker exec my-container reload-supervisor   # supervisorctl restart all
 ```
 
-A process failing to start 3 times in quick succession is marked `FATAL`. A Supervisor eventlistener then exits the whole container — a dead worker can never hide inside a healthy-looking container. Combine with `restart: unless-stopped` for self-healing; in dev (no restart policy) the visible stop surfaces the failure immediately.
+A process failing to start 3 times in quick succession is marked `FATAL`. A Supervisor eventlistener then exits the whole container with exit code `70` — a dead worker can never hide inside a healthy-looking container. `tini` is PID 1 (it reaps orphans and forwards stop signals) and `container/bin/run-supervisor` starts supervisord and owns the exit code; a clean `docker stop` still exits `0`. Combine with `restart: unless-stopped` for self-healing; in dev (no restart policy) the visible stop surfaces the failure immediately.
 
 Graceful worker shutdown: `*_WORKER_STOP_WAIT_SECS` only takes effect if Docker waits longer than it. Raise `stop_grace_period` above it:
 
@@ -234,7 +234,7 @@ Hooks can target the build phase only: `01-migrations.mode-build.sh`.
 
 ## Utility commands
 
-Anything in `$CONTAINER_BIN_DIR` (`/container/bin`, prepended to `PATH`) is callable as a shell command — works on read-only filesystems, no Dockerfile changes. kebab-case names, no extension. Ships `reload-supervisor`, `supervisor-crash-on-fatal`, `limit-worker-lifetime` (worker recycling, see [Supervisor & fatal failures](#supervisor--fatal-failures)); images add their own (see references).
+Anything in `$CONTAINER_BIN_DIR` (`/container/bin`, prepended to `PATH`) is callable as a shell command — works on read-only filesystems, no Dockerfile changes. kebab-case names, no extension. Ships `reload-supervisor`, `supervisor-crash-on-fatal`, `run-supervisor` (the container command `tini` runs — starts supervisord and owns the exit code, not meant for direct calls), `limit-worker-lifetime` (worker recycling, see [Supervisor & fatal failures](#supervisor--fatal-failures)); images add their own (see references).
 
 ## Migration notes (behavior changes)
 

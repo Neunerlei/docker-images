@@ -4,15 +4,20 @@
 // The runner starts from the repository root, needs Node.js 22 or newer and a
 // working docker CLI, and installs nothing. It builds every selected image
 // under test before it runs anything (a test against a stale image is a false
-// pass; BuildKit's layer cache makes an unchanged rebuild cheap). It starts one
-// `node --test --test-reporter=tap` child process per selected contract file,
-// parses the TAP output, and owns the summary and the exit codes.
+// pass; BuildKit's layer cache makes an unchanged rebuild cheap). It then
+// runs the unit tier of every selected build — every bats file of tests/unit/
+// inside its throwaway image (04-06-unit-tier.md), one docker run per file,
+// before any contract runs — and afterwards starts one
+// `node --test --test-reporter=tap` child process per selected contract file.
+// It parses the TAP output of both, and owns the summary and the exit codes.
 //
 // Exit codes:
-//   0  every selected contract passed; skips do not fail the run
-//   1  at least one contract failed, including a contract file that fails at import
-//   2  setup error: an invalid option, a failed build, a missing image with
-//      --no-build, an unreadable header, or a selection that matches no contract
+//   0  every selected unit test and contract passed; skips do not fail the run
+//   1  at least one unit test or contract failed, including a contract file
+//      that fails at import
+//   2  setup error: an invalid option, a failed build, a missing image (with
+//      --no-build), an unreadable header, a unit file that failed to start,
+//      or a selection that matches no contract and no unit file
 //
 // The runner removes leftover containers, volumes and networks that carry the
 // suite label before the run starts, and removes every registered container
@@ -27,11 +32,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILDS, resolveBuild } from './lib/builds.mjs';
-import { buildImage } from './lib/image-build.mjs';
+import { buildImage, buildUnitImage } from './lib/image-build.mjs';
 import { removeLeftovers } from './lib/containers.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONTRACTS_DIR = path.join(REPO_ROOT, 'tests', 'contracts');
+const UNIT_DIR = path.join(REPO_ROOT, 'tests', 'unit');
 
 main().then(
   (code) => process.exit(code),
@@ -105,7 +111,18 @@ async function main() {
     throw error;
   }
   const selected = selectFiles(files, headers, options, selection);
-  if (selected.length === 0) return setupError('the selection matches no contract file');
+  let unit;
+  let unitEntries;
+  try {
+    unit = discoverUnitFiles();
+    unitEntries = planUnitRuns(unit, selection, options);
+  } catch (error) {
+    if (error?.setupError) return setupError(error.message);
+    throw error;
+  }
+  if (selected.length === 0 && unitEntries.length === 0) {
+    return setupError('the selection matches no contract file and no unit file');
+  }
 
   const runDir = fs.mkdtempSync(path.join(os.tmpdir(), `nl-test-run-${label}-`));
   const registryByFile = new Map(selected.map((file, index) => [file, path.join(runDir, `registry-${index}.jsonl`)]));
@@ -148,6 +165,31 @@ async function main() {
         return setupError(`image missing: ${ref}${options.noBuild ? ' (--no-build uses the existing nl-test/<build>:<label> tags)' : ''}`);
       }
     }
+
+    // The unit tier: per build, the throwaway image is built (or, with
+    // --no-build, the existing nl-test-unit/ tag is reused) and every
+    // applicable bats file runs inside it — before any contract of the run
+    // (04-06-unit-tier.md "Running").
+    const unitImageRefs = new Map();
+    for (const build of selection) {
+      if (!unitEntries.some((entry) => entry.build === build)) continue;
+      const unitTag = `nl-test-unit/${build}:${label}`;
+      if (options.noBuild) {
+        const inspect = await runCapture('docker', ['image', 'inspect', unitTag]);
+        if (inspect.exitCode !== 0) {
+          return setupError(`unit image missing: ${unitTag} (--no-build uses the existing nl-test-unit/<build>:<label> tags)`);
+        }
+        console.log(`[image] ${build}: using ${unitTag} (--no-build; not built)`);
+      } else {
+        console.log(`[build] ${build}: building ${unitTag} from ${imageRefs.get(build)} (bats-core 1.14.0, pinned)`);
+        try {
+          await buildUnitImage(build, { label, base: imageRefs.get(build) });
+        } catch (error) {
+          return setupError(error.message);
+        }
+      }
+      unitImageRefs.set(build, unitTag);
+    }
     timings.buildMs = Date.now() - buildStart;
 
     // Child-process environment: the selection and the image overrides of this
@@ -161,9 +203,20 @@ async function main() {
     };
     if (options.sourceImage === null) delete childEnv.NL_TEST_SOURCE_IMAGE;
 
-    console.log(`[run] ${selected.length} contract file(s) on builds ${selection.join(', ')} (label ${label})`);
     const results = [];
     const testStart = Date.now();
+
+    // One docker run per bats file; the unit tests run before the contracts.
+    if (unitEntries.length > 0) {
+      console.log(`[unit] ${unitEntries.length} unit file run(s) on builds ${selection.join(', ')} (label ${label})`);
+      for (const entry of unitEntries) {
+        const result = await runUnitFile(entry, { tag: unitImageRefs.get(entry.build), label });
+        reportUnitResult(result);
+        results.push(result);
+      }
+    }
+
+    console.log(`[run] ${selected.length} contract file(s) on builds ${selection.join(', ')} (label ${label})`);
     let nextIndex = 0;
     const fileIdByFile = new Map(selected.map((file, index) => [file, index]));
     try {
@@ -196,7 +249,7 @@ async function main() {
     // --keep spares the containers of failed contracts; they stay named in the
     // failure output. Everything else the suite created is removed, so after
     // every run without kept containers no suite-labelled resource remains.
-    const keptContainers = results.flatMap((result) => (options.keep && result.failed ? result.keptContainers : []));
+    const keptContainers = results.flatMap((result) => (options.keep && result.failed && result.keptContainers ? result.keptContainers : []));
     await sweepAtEnd(label, keptContainers);
 
     return exitCodeOf(results, options, timings);
@@ -223,7 +276,13 @@ function parseArgs(argv) {
       return next;
     };
     switch (arg) {
-      case '--build': options.builds.push(value()); break;
+      case '--build': {
+        // Repeatable, but a repeated value must not select a build twice —
+        // every unscoped unit file would run once per duplicate.
+        const build = value();
+        if (!options.builds.includes(build)) options.builds.push(build);
+        break;
+      }
       case '--no-build': options.noBuild = true; break;
       case '--image': {
         const spec = value();
@@ -270,7 +329,13 @@ function failSetup(message) {
 function listMode(options, selection) {
   const { files, headers } = discover();
   const selected = selectFiles(files, headers, options, selection);
-  if (selected.length === 0) failSetup('the selection matches no contract file');
+  const unit = discoverUnitFiles();
+  const unitSelected = unit.files.filter((file) => {
+    const header = unit.headers.get(file);
+    const buildMatch = selection.some((build) => header.builds.length === 0 || header.builds.includes(build));
+    return buildMatch && unitOnlyMatch(file, options);
+  });
+  if (selected.length === 0 && unitSelected.length === 0) failSetup('the selection matches no contract file and no unit file');
   for (const file of selected) {
     const header = headers.get(file);
     console.log(displayPath(file));
@@ -278,6 +343,16 @@ function listMode(options, selection) {
     if (header.specs.length > 0) console.log(`  Spec:   ${header.specs.join(' | ')}`);
     if (header.guides.length > 0) console.log(`  Guide:  ${header.guides.join(' | ')}`);
     for (const testName of header.tests) console.log(`    - ${testName}`);
+  }
+  if (unitSelected.length > 0) {
+    // One bats run per build the file applies to; the in-file "# Builds:"
+    // skip guard repeats the rule for direct bats runs (04-06-unit-tier.md).
+    console.log(`unit files (bats, one run per build inside the throwaway image):`);
+    for (const file of unitSelected) {
+      const header = unit.headers.get(file);
+      console.log(displayPath(file));
+      console.log(`  Builds: ${header.builds.length > 0 ? header.builds.join(', ') : '(every build)'}`);
+    }
   }
   return 0;
 }
@@ -361,8 +436,13 @@ function selectFiles(files, headers, options, selection) {
   return files.filter((file) => {
     const header = headers.get(file);
     const buildMatch = header.builds.some((build) => selection.includes(build));
+    // --only is a plain substring match over the file name, the file's
+    // repository-relative path (so "migrations" selects the migration
+    // contracts and "features/common" the common feature contracts), and the
+    // declared test names.
     const onlyMatch = options.only === null
       || path.basename(file).includes(options.only)
+      || displayPath(file).includes(options.only)
       || header.tests.some((testName) => testName.includes(options.only));
     return buildMatch && onlyMatch;
   });
@@ -370,6 +450,129 @@ function selectFiles(files, headers, options, selection) {
 
 function displayPath(file) {
   return path.relative(REPO_ROOT, file);
+}
+
+// ---------------------------------------------------------------------------
+// unit tier (tests/unit/*.bats, 04-06-unit-tier.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * Discovers the bats files and their "# Builds:" headers. A file without the
+ * line applies to every build; with the line it applies to the listed builds
+ * only — the runner selects by it, and the file's setup() repeats the rule
+ * for direct bats runs (NL_TEST_UNIT_BUILD). A header naming an unknown build
+ * is a setup error: it would make the file silently never run.
+ */
+function discoverUnitFiles() {
+  if (!fs.existsSync(UNIT_DIR)) return { files: [], headers: new Map() };
+  const files = fs.readdirSync(UNIT_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.bats'))
+    .map((entry) => path.join(UNIT_DIR, entry.name))
+    .sort();
+  const headers = new Map();
+  for (const file of files) {
+    let header;
+    try {
+      header = parseUnitHeader(file);
+    } catch (error) {
+      failSetup(`unreadable unit file header in ${displayPath(file)}:\n${error.message}`);
+    }
+    headers.set(file, header);
+  }
+  return { files, headers };
+}
+
+/**
+ * Parses the leading comment block of a bats file for one
+ * `# Builds: <build>[, <build>...]` line; the first such line decides.
+ */
+function parseUnitHeader(file) {
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  const header = { builds: [] };
+  for (const line of lines) {
+    if (line.trim() === '') continue;
+    if (!line.startsWith('#')) break;
+    const match = /^#\s*Builds:\s*(.+?)\s*$/.exec(line);
+    if (match !== null) {
+      header.builds = match[1].split(',').map((name) => name.trim()).filter((name) => name !== '');
+      break;
+    }
+  }
+  if (header.builds.length === 0) return header;
+  for (const name of header.builds) resolveBuild(name);
+  return header;
+}
+
+/**
+ * The --only rule for a unit file: a plain substring match over the file name
+ * and its repository-relative path, the same rule selectFiles applies to the
+ * contract files (bats files declare no test names, so there is no third
+ * matcher).
+ */
+function unitOnlyMatch(file, options) {
+  return options.only === null
+    || path.basename(file).includes(options.only)
+    || displayPath(file).includes(options.only);
+}
+
+/** The (file, build) pairs the run will execute, in build order. */
+function planUnitRuns(unit, selection, options) {
+  const entries = [];
+  for (const build of selection) {
+    for (const file of unit.files) {
+      const header = unit.headers.get(file);
+      const buildMatch = header.builds.length === 0 || header.builds.includes(build);
+      if (buildMatch && unitOnlyMatch(file, options)) entries.push({ file, build });
+    }
+  }
+  return entries;
+}
+
+/**
+ * Runs one bats file inside the build's throwaway image: one `docker run`,
+ * `--network none` (a unit test never talks to Docker, never boots, never
+ * waits), the product entrypoint replaced by bats, NL_TEST_UNIT_BUILD
+ * carrying the running build. Exit codes follow bats: 0 every test passed,
+ * 1 at least one failed; anything else — or no TAP results at all — means
+ * the file failed to start, which is a setup error (exit code 2).
+ */
+async function runUnitFile(entry, { tag, label }) {
+  const fileName = path.basename(entry.file);
+  const proc = await runCapture('docker', [
+    'run', '--rm',
+    '--label', `nl-test.suite=${label}`,
+    '--network', 'none',
+    '--env', `NL_TEST_UNIT_BUILD=${entry.build}`,
+    '--entrypoint', '/usr/local/bin/bats',
+    tag,
+    `/nl-test/unit/${fileName}`,
+  ]);
+  const parsed = parseTap(proc.stdout, displayPath(entry.file));
+  if (proc.exitCode > 1 || parsed.tests.length === 0) {
+    const output = proc.stdout.trim() === '' ? '' : `\noutput:\n${proc.stdout.trim().slice(0, 2000)}`;
+    failSetup(
+      `the unit file ${displayPath(entry.file)} failed to start on ${entry.build} `
+      + `(exit code ${proc.exitCode})`
+      + `${proc.stderr.trim() === '' ? '' : `:\n${proc.stderr.trim()}`}${output}`,
+    );
+  }
+  return {
+    file: entry.file,
+    build: entry.build,
+    tag,
+    tests: parsed.tests,
+    parsedFailures: parsed.tests.filter((test) => test.status === 'fail'),
+    exitCode: proc.exitCode,
+    failed: parsed.tests.some((test) => test.status === 'fail') || proc.exitCode !== 0,
+  };
+}
+
+function reportUnitResult(result) {
+  const passed = result.tests.filter((test) => test.status === 'pass').length;
+  const failed = result.tests.filter((test) => test.status === 'fail').length;
+  const skipped = result.tests.filter((test) => test.status === 'skip').length;
+  const failedMark = result.failed ? ' — FAILED' : '';
+  console.log(`[unit] ${displayPath(result.file)} — ${result.build} — ${passed} passed, ${failed} failed, ${skipped} skipped${failedMark}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -458,10 +661,14 @@ function compareDeclaredNames(result, header) {
 }
 
 /**
- * Parses the TAP output of one node --test child. Only top-level results
- * (column 0) are collected; subtests belong to their parent test. Top-level
- * comment lines (test diagnostics, filtered from TAP housekeeping) are
- * returned separately, so the summary can surface them.
+ * Parses the TAP output of one child — a `node --test --test-reporter=tap`
+ * contract child or a bats unit run. Only top-level results (column 0) are
+ * collected; subtests belong to their parent test. TAP allows the optional
+ * "-" between the number and the description (node prints it, bats does not).
+ * Both the uppercase `# SKIP` directive (node) and the lowercase `# skip`
+ * directive (bats) mark a skipped test. Top-level comment lines (test
+ * diagnostics, filtered from TAP housekeeping) are returned separately, so
+ * the summary can surface them.
  */
 function parseTap(tap, filePath) {
   const lines = tap.split('\n');
@@ -478,18 +685,18 @@ function parseTap(tap, filePath) {
       }
       continue;
     }
-    const result = /^(not ok|ok)\s+\d+\s+-\s+(.*)$/.exec(line);
+    const result = /^(not ok|ok)\s+\d+\s+(?:-\s+)?(.*)$/.exec(line);
     if (result === null) continue;
     let status = result[1] === 'ok' ? 'pass' : 'fail';
     let name = result[2];
     let skipReason = null;
-    const skip = /\s+#\s*SKIP(?:\s*[-:]?\s*(.*))?$/.exec(name);
+    const skip = /\s+#\s*SKIP(?:\s*[-:]?\s*(.*))?$/i.exec(name);
     if (skip !== null) {
       status = 'skip';
       skipReason = (skip[1] ?? '').trim() || null;
       name = name.slice(0, skip.index);
     }
-    const todo = /\s+#\s*TODO\b/.exec(name);
+    const todo = /\s+#\s*TODO\b/i.exec(name);
     if (todo !== null) name = name.slice(0, todo.index);
     name = name.trim();
 
@@ -504,10 +711,24 @@ function parseTap(tap, filePath) {
   return { tests, diagnostics };
 }
 
-/** Extracts the `error:` field of the YAML block that follows a failure. */
+/**
+ * Extracts the failure detail that follows a failed result. node --test
+ * reports it as a YAML block with an `error:` field; bats reports it as TAP
+ * comment lines after the `not ok` line — the block IS the failure message,
+ * so those comment lines are returned verbatim.
+ */
 function tapFailureMessage(lines, failIndex) {
   let i = failIndex + 1;
-  if ((lines[i] ?? '').trim() !== '---') return null;
+  if ((lines[i] ?? '').trim() !== '---') {
+    const detail = [];
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.startsWith('#')) break;
+      detail.push(line.replace(/^#\s?/, ''));
+      i += 1;
+    }
+    return detail.length > 0 ? detail.join('\n') : null;
+  }
   i += 1;
   while (i < lines.length) {
     const field = /^ {2}error: (?:'(.*)'|"(.*)"|\|-)$/.exec(lines[i]);
@@ -619,52 +840,66 @@ async function sweepAtEnd(label, keptContainers) {
 function exitCodeOf(results, options, timings) {
   const failures = [];
   const skips = [];
-  for (const result of results) {
-    if (result.importCrash) {
-      failures.push({ result, testName: null, message: `the contract file failed at import:\n${result.crashMessage}` });
-    }
-    if (result.headerMismatch !== null) {
-      failures.push({ result, testName: null, message: result.headerMismatch });
-    }
-    if (result.noTapMessage !== null) {
-      failures.push({ result, testName: null, message: result.noTapMessage });
-    }
+  // The unit tier's results share the list with the contracts; the kind field
+  // separates them in the output below.
+  for (const result of results.filter((entry) => entry.build !== undefined)) {
     for (const entry of result.parsedFailures) {
-      failures.push({ result, testName: entry.name, message: entry.message ?? '(no assertion message)' });
+      failures.push({ kind: 'unit', result, testName: entry.name, message: entry.message ?? '(no assertion message)' });
     }
     for (const entry of result.tests) {
-      if (entry.status === 'skip') skips.push({ result, entry });
+      if (entry.status === 'skip') skips.push({ kind: 'unit', result, entry });
+    }
+  }
+  for (const result of results.filter((entry) => entry.build === undefined)) {
+    if (result.importCrash) {
+      failures.push({ kind: 'contract', result, testName: null, message: `the contract file failed at import:\n${result.crashMessage}` });
+    }
+    if (result.headerMismatch !== null) {
+      failures.push({ kind: 'contract', result, testName: null, message: result.headerMismatch });
+    }
+    if (result.noTapMessage !== null) {
+      failures.push({ kind: 'contract', result, testName: null, message: result.noTapMessage });
+    }
+    for (const entry of result.parsedFailures) {
+      failures.push({ kind: 'contract', result, testName: entry.name, message: entry.message ?? '(no assertion message)' });
+    }
+    for (const entry of result.tests) {
+      if (entry.status === 'skip') skips.push({ kind: 'contract', result, entry });
     }
   }
 
   const buildSeconds = (timings.buildMs / 1000).toFixed(1);
   const testSeconds = (timings.testMs / 1000).toFixed(1);
-  const passed = results.reduce((sum, result) => sum + result.tests.filter((entry) => entry.status === 'pass').length, 0);
 
   if (failures.length > 0) {
     console.log(`\n─── Failures (${failures.length}) ───────────────────────────────`);
     const diagnosticsShown = new Set();
-    for (const { result, testName, message } of failures) {
-      const build = rerunBuild(result, options);
-      const only = testName ?? result.header.tests[0];
+    for (const { kind, result, testName, message } of failures) {
+      const build = kind === 'unit' ? result.build : rerunBuild(result, options);
+      const only = kind === 'unit' ? path.basename(result.file) : (testName ?? result.header.tests[0]);
       console.log('');
-      console.log(`contract: ${displayPath(result.file)}`);
+      if (kind === 'unit') console.log(`unit file: ${displayPath(result.file)} (${result.build})`);
+      else console.log(`contract: ${displayPath(result.file)}`);
       if (testName !== null) console.log(`test:     ${testName}`);
       console.log(message);
       // Diagnostics of a failed contract file surface here, once per file.
       // For an import crash they are already part of the message above.
-      if (!result.importCrash && !diagnosticsShown.has(result.file) && result.diagnostics.length > 0) {
+      if (kind === 'contract' && !result.importCrash && !diagnosticsShown.has(result.file) && result.diagnostics.length > 0) {
         diagnosticsShown.add(result.file);
         console.log('diagnostics:');
         for (const line of result.diagnostics) console.log(`  ${line}`);
       }
       console.log('');
       console.log('re-run:');
-      console.log(`    node tests/run.mjs --build ${build} --only ${shellQuote(only)} --keep`);
-      if (result.keptContainers.length > 0) {
+      if (kind === 'unit') console.log(`    node tests/run.mjs --build ${build} --only ${shellQuote(only)}`);
+      else console.log(`    node tests/run.mjs --build ${build} --only ${shellQuote(only)} --keep`);
+      // --keep spares the containers and suite-created volumes of a failed
+      // contract and names them here (the header comment of this file). Unit
+      // files hold no resources, so only contracts can keep anything.
+      if (kind === 'contract' && result.keptContainers.length > 0) {
         console.log(`kept containers: ${result.keptContainers.join(', ')}`);
       }
-      if (result.keptVolumes.length > 0) {
+      if (kind === 'contract' && result.keptVolumes.length > 0) {
         console.log(`kept volumes: ${result.keptVolumes.join(', ')}`);
       }
     }
@@ -672,18 +907,33 @@ function exitCodeOf(results, options, timings) {
 
   if (skips.length > 0) {
     console.log(`\n─── Skips (${skips.length}) ─────────────────────────────────────`);
-    for (const { result, entry } of skips) {
-      console.log(`contract: ${displayPath(result.file)} — test: ${entry.name} — reason: ${entry.skipReason ?? '(no reason given)'}`);
+    for (const { kind, result, entry } of skips) {
+      if (kind === 'unit') {
+        console.log(`unit file: ${displayPath(result.file)} (${result.build}) — test: ${entry.name} — reason: ${entry.skipReason ?? '(no reason given)'}`);
+      } else {
+        console.log(`contract: ${displayPath(result.file)} — test: ${entry.name} — reason: ${entry.skipReason ?? '(no reason given)'}`);
+      }
     }
   }
 
+  const unitResults = results.filter((entry) => entry.build !== undefined);
+  const contractResults = results.filter((entry) => entry.build === undefined);
+  const unitPassed = countStatus(unitResults, 'pass');
+  const unitFailed = countStatus(unitResults, 'fail');
+  const unitSkipped = countStatus(unitResults, 'skip');
+  const contractPassed = countStatus(contractResults, 'pass');
+  const contractSkipped = countStatus(contractResults, 'skip');
   const status = failures.length > 0 ? 'FAILED' : 'PASSED';
-  console.log(`\nsummary: ${results.length} contract file(s), ${passed} test(s) passed, ${failures.length} failure(s), ${skips.length} skip(s) — ${status} — build: ${buildSeconds}s, tests: ${testSeconds}s`);
+  console.log(`\nsummary: ${unitResults.length} unit file run(s) (${unitPassed} unit test(s) passed, ${unitFailed} failed, ${unitSkipped} skipped), ${contractResults.length} contract file(s) (${contractPassed} test(s) passed, ${contractSkipped} skip(s)) — ${unitFailed} unit failure(s), ${failures.length - unitFailed} contract failure(s) — ${status} — build: ${buildSeconds}s, tests: ${testSeconds}s`);
   if (failures.length > 0) {
-    console.log('exit code 1 (at least one contract failed)');
+    console.log('exit code 1 (at least one unit test or contract failed)');
     return 1;
   }
   return 0;
+}
+
+function countStatus(results, status) {
+  return results.reduce((sum, result) => sum + result.tests.filter((entry) => entry.status === status).length, 0);
 }
 
 function rerunBuild(result, options) {

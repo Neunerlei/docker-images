@@ -1,0 +1,83 @@
+# 7. Open Questions
+
+No open question blocks the start of phase 1. Each open question names the tasks it blocks.
+
+## Resolved during planning
+
+| Question | Resolution |
+|---|---|
+| Where does the suite live? | Under `tests/` at the repository root; the plan in `ideas/test-refactor/plan/` (D1). |
+| What runs the suite on the host? | Node.js with the built-in `node:test` runner, plain ES-module JavaScript, no third-party package (D2). |
+| What runs the bash unit tests? | bats-core from the official pinned image, inside a throwaway image per build (D3). |
+| Which builds are in scope? | Four builds, newest source directory each; php-nginx 8.2 deferred (D4). |
+| When does CI run the suite? | On `pull_request` and on `push` to `main`, in its own workflow (D5). |
+| Do linters gate the suite? | shellcheck and actionlint gate `tests/` from day one; `src/` stays report-only (D6). |
+| What is the specification of a contract? | The product documentation; the source is read only for names and literal phrases (D7). |
+| Where do expectations live? | In code. There is no recorded output and no update command (D8). |
+| What may the suite assert? | Only what the images own (D9). |
+| How often may one fact be tested? | Once, on the reference image, unless it is a documented per-image difference (D10). |
+| How do inputs stay deterministic? | Declared consumer setups, copy-in instead of bind mounts, dead loopback upstreams, `--network none` (D11). |
+| Do contracts boot or probe statically? | They boot, and keep the container running; abort contracts run attached (D12). |
+| How are warnings asserted? | As an exact set of stable literal phrases over classified boot-log lines (D13). |
+| What does a failure print? | Contract, expected, actual, and one re-run command (D14). |
+| What happens to a flaky test? | Skip with reason and date; no automatic retry (D15). |
+| How are images built? | With release parity: same contexts, same `SOURCE_IMAGE`, `linux/amd64`, `nl-test/` tags (D16). |
+| Who cleans up containers? | Every test; the runner sweeps leftovers; `--keep` spares failed tests' containers (D17). |
+| Does a golden tier exist? | No. The compare mode and the discovery diff replace it (D19). |
+| How is migration coverage tracked? | The coverage ledger maps every layer, guide, and note to one contract (D20). |
+| Do wrapper-bash unit tests work before any boot? | Before any boot the wrapper bash sources nothing (`/container/work/container-vars.sh` does not exist), and `exec /bin/_bash "$@"` keeps the arguments; phase 2b confirms it. |
+
+## Open questions
+
+| # | Question | Blocks | Notes |
+|---|---|---|---|
+| OQ1 `[?]` | Does shellcheck become a gate for `src/`, and who cleans the 68 findings at warning level or above in 35 of 49 files (measured on 2026-12-18 at commit 4b92f21, shellcheck v0.11.0, shell files of the four in-scope builds)? | Nothing in this plan; report-only is the default. Task 1.3.1 measures again and records the result | Decide after the suite lands, when `tests/` shows what a clean gate looks like. |
+| OQ2 `[?]` | Is the runtime target of S7 reached — at most 10 minutes per build on a GitHub-hosted runner? | Task 1.3.5, the caching tasks of [`04-07-ci.md`](04-07-ci.md) | Phase 1 measures and records the numbers here. |
+| OQ3 `[?]` | Which base image does the deferred php-nginx build from the 8.2 directory use for tests? | The deferred phase only | The 8.6 build uses `library/php:8.6-fpm-trixie`; the 8.2 decision is its own. The publish configuration gives the deferred build the base image line `library/php:8.2.x-fpm-trixie`; only the patch number is open. Observation: `src/php-nginx/7.4` also exists and is treated like 8.2 — deferred, out of scope. |
+| OQ4 `[?]` | Is the plan directory removed when the suite lands? | Task 6.2 | The earlier convention of this repository removes the plan when the work is done. |
+| OQ5 `[?]` | Do contracts for worker lifetime observe process replacement without asserting on time? | Task 3.7.2 | The plan gives the design: smallest allowed budget (`1` minute), zero jitter, a worker command that writes its process id, one poll deadline for the id change. Confirm during implementation. |
+
+## Documentation observations (not resolved by this plan)
+
+Observed while reading the documentation and the source. Listed for a maintainer decision; no contract depends on them.
+
+1. The size of the python-nginx C/C++ toolchain: `docs/migration/2026-12-17-python-nginx-without-compiler.md` says "about 290 MB" (twice); the header of `src/_common/v1/container/entrypoint/legacy.d/2026-12-17-python-nginx-without-compiler.sh` says "~345 MB". One of the two numbers is stale.
+2. `docs/php-nginx.md` and the repository `README.md` describe php-nginx as ">= 8.2" / "from PHP 8.5 onwards". But `src/php-nginx/7.4` exists as a maintained source directory (the php-nginx documentation mentions a PHP 7.4 worker variable). The scope of this plan covers 8.6 only; 7.4 and 8.2 are deferred.
+
+## Accepted limitations
+
+- The outside-probe 403 promise of the php-nginx `/fpm-ping` opt-out is not testable from inside the container. The contract asserts the in-container success and the rendered access rule.
+- The php-nginx package `mesa-vulkan-drivers` is not asserted: it ships no checkable binary, and the suite never compares package lists (D9).
+- The build-log `[DEPRECATION]` lines of the python compiler migration are not asserted; the boot warning is the reliable half, per the guide.
+- The exec pass-through of `limit-worker-lifetime --lifetime 0` is asserted by exit code and output, not by process-tree identity.
+- Real downstream project repositories are not test inputs; `tests/README.md` documents a manual procedure instead (D22).
+- The compare mode is a reporting tool; it does not fail a run on regressions (D19).
+- The CI-side halves of tasks 1.3.2 to 1.3.4 complete when the maintainer pushes the branch. Local validation is actionlint plus the same commands run locally.
+- The worker-lifetime recycling contract takes at least the smallest budget, one minute, plus its poll deadline. The suite runtime budget accounts for it (S7 target).
+
+## Decisions that must not be reopened casually
+
+| # | Decision |
+|---|---|
+| D1 | The suite lives under `tests/`; the plan lives in `ideas/test-refactor/plan/`. |
+| D2 | Host-side runner: Node.js `node:test`, plain `.mjs`, no third-party npm package; Node 22+ locally, Node 24 in CI through `actions/setup-node@v7`. |
+| D3 | bats-core from the pinned official image, copied into a throwaway image; bats never on the host. |
+| D4 | Four builds in scope, one source directory each; php-nginx 8.2 deferred; `src/php/` out of scope. |
+| D5 | CI on `pull_request` and `push` to `main`, own workflow, no publish gating, `linux/amd64`. |
+| D6 | shellcheck and actionlint from pinned images; gate `tests/`, report-only `src/`. |
+| D7 | The documentation is the specification; a disagreement stays red until a human decides. |
+| D8 | No recorded expectations, no update command. |
+| D9 | The suite asserts only what the images own. |
+| D10 | Each fact once, on the reference image; per-image contracts only for documented differences. |
+| D11 | Deterministic inputs, no output scrubbing; copy-in, dead loopback upstreams, `--network none`. |
+| D12 | Live boots and attached runs; separate streams. |
+| D13 | The warning set is part of a contract; literal markers; stable phrases. |
+| D14 | Failure output: contract, expected, actual, one re-run command. |
+| D15 | Skips carry reason and date; the summary lists them; no automatic retry. |
+| D16 | Image build parity with the release tooling; `nl-test/` tags; never push. |
+| D17 | Suite-wide container naming and labeling; per-test cleanup; leftover sweep; `--keep`. |
+| D18 | The directory layout of [`04-01-suite-layout.md`](04-01-suite-layout.md). |
+| D19 | Compare mode and discovery diff as a reporting tool; no golden tier. |
+| D20 | The coverage ledger as the static check of S4. |
+| D21 | Clean room: implementers never read the former suite; only reviewers use the external copy, in phase 5. |
+| D22 | Out of scope and deferred: the 8.2 php-nginx build, other published tags, other architectures, publish gating, per-commit tags, the delivery-model change, real downstream repositories as inputs. |

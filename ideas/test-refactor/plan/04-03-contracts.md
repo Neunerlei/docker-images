@@ -20,7 +20,7 @@ The coverage ledger (`tests/contracts/migrations/coverage-ledger.test.mjs`) is a
 2. `README.md` files are excluded by an explicit exclusion list, each with a reason (index, not a change).
 3. The stub `docs/migration/migrate-to-centralized-container-dir.md` maps as an alias to the contract of the dated guide it points to.
 4. The mapped contract file exists, and the mapped test name is declared in its `// Tests:` header.
-5. In phase 1 the ledger runs report-only: it lists missing mappings without failing. From phase 2a it is a gate and fails (S4).
+5. In phase 1 the ledger runs report-only: it lists missing mappings without failing. From phase 2a it is a gate and fails (S4). The ledger reports through node:test diagnostics; the runner prints the diagnostics of every contract file in its summary.
 
 ## Anatomy
 
@@ -37,9 +37,16 @@ import test from 'node:test';
 Rules:
 
 1. One file proves one documented behaviour. Related assertions of that behaviour are sub-cases inside the file.
-2. The header names the documentation the file proves. That line is what S4 counts for migration contracts.
+2. The header names the documentation the file proves; that is what S4 counts for migration contracts. A `// Spec:` line holds one pointer in the form `file › "heading"`. Several `// Spec:` lines are allowed. A line never chains several headings.
 3. There is exactly one `// Tests:` line per test, with the exact string literal that the test passes as the first argument of `test()`. Test names are unique inside a file. `--list` and the coverage ledger read the header as text and never import the file. At run time the runner compares the declared names with the tests that ran. A mismatch fails the contract file with a message that lists the difference.
-4. Tests pick their image with `resolveTarget('<build>')`. A `BuildNotSelected` error becomes a skip with reason `build not selected: <build>`.
+4. A test that targets a build starts with exactly these two lines, and returns when the result is `null`:
+
+   ```js
+   const image = targetOrSkip(t, 'nginx');
+   if (image === null) return;
+   ```
+
+   `targetOrSkip` returns what `resolveTarget(build)` returns. When `resolveTarget` throws `BuildNotSelected`, `targetOrSkip` calls `t.skip('build not selected: <build>')` and returns `null`.
 5. Assertion messages state the contract, the expected value, and the actual value.
 6. No recorded output, no sleep, no wall-clock assertion, no retry, no normalizer.
 

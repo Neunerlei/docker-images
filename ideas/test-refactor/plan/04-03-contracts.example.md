@@ -13,13 +13,14 @@ The container command is the subject here, so the contract starts the container 
 // Tests: single-string command falls back with a deprecation warning
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveTarget } from '../../lib/builds.mjs';
+import { targetOrSkip } from '../../lib/builds.mjs';
 import { runAttached } from '../../lib/containers.mjs';
 
-test('exact command arguments keep argument boundaries', async () => {
-  const IMAGE = resolveTarget('nginx');
+test('exact command arguments keep argument boundaries', async (t) => {
+  const image = targetOrSkip(t, 'nginx');
+  if (image === null) return;
   const run = await runAttached({
-    image: IMAGE,
+    image,
     name: 'exact-argv',
     cmd: ['sh', '-c', 'echo A; echo B'],
   });
@@ -28,15 +29,16 @@ test('exact command arguments keep argument boundaries', async () => {
   assert.match(run.stdout, /^B$/m, `expected line B, got:\n${run.stdout}`);
 });
 
-test('single-string command falls back with a deprecation warning', async () => {
-  const IMAGE = resolveTarget('nginx');
+test('single-string command falls back with a deprecation warning', async (t) => {
+  const image = targetOrSkip(t, 'nginx');
+  if (image === null) return;
   const run = await runAttached({
-    image: IMAGE,
+    image,
     name: 'single-string-cmd',
     cmd: ['echo hello world'],
   });
   assert.equal(run.exitCode, 0, 'contract: the fallback still runs the command');
-  assert.equal(run.stdout.trim(), 'hello world', `expected "hello world", got:\n${run.stdout}`);
+  assert.match(run.stdout, /^hello world$/m, `expected the line "hello world", got:\n${run.stdout}`);
   assert.match(run.stderr, /Warning: the command was passed as a single string/,
     `expected the documented warning on stderr, got:\n${run.stderr}`);
   assert.match(run.stderr, /docs\/migration\/2026-11-12-exact-command-arguments\.md/,
@@ -44,7 +46,7 @@ test('single-string command falls back with a deprecation warning', async () => 
 });
 ```
 
-The warning assertions match stable literal phrases, not complete lines (D13). The guide URL is the most stable phrase the guide promises.
+The warning assertions match stable literal phrases, not complete lines (D13). The guide URL is asserted with a plain substring match outside the warning set. The two streams of an attached run contain the boot log before the command output, so the assertions match lines, never the whole stream.
 
 ## Example 2 — a feature contract with a live boot and a warning set
 
@@ -56,19 +58,21 @@ The custom directory is the subject here, so the contract boots the image with a
 // Tests: a *.env file is auto-exported and visible to docker exec
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveTarget } from '../../lib/builds.mjs';
+import { targetOrSkip } from '../../lib/builds.mjs';
 import { createConsumerSetup } from '../../lib/consumer-setup.mjs';
 import { startDetached, exec, remove } from '../../lib/containers.mjs';
 import { pollUntil } from '../../lib/wait.mjs';
 import { bootLog, assertWarningSet } from '../../lib/boot-log.mjs';
 
-test('a *.env file is auto-exported and visible to docker exec', async () => {
+test('a *.env file is auto-exported and visible to docker exec', async (t) => {
+  const image = targetOrSkip(t, 'nginx');
+  if (image === null) return;
   const setup = createConsumerSetup({
     files: { 'env/10-routing.env': 'MY_PROJECT_FLAG=on\n' },
     env: {},
   });
   const c = await startDetached({
-    image: resolveTarget('nginx'),
+    image,
     name: 'env-files-auto-export',
     custom: setup,
     env: setup.env,

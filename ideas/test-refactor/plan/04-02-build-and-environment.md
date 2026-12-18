@@ -45,7 +45,7 @@ The suite controls every input that reaches the images. The rules:
 2. A helper writes the declared files into a temporary directory. The directory lives outside the repository checkout.
 3. The files enter the container as a copy — a tar stream or `docker cp`. Never as a bind mount from the checkout.
 4. A dead upstream is `127.0.0.1` with a closed port, never a hostname. DNS timing is not an input.
-5. Containers that need no network start with `--network none`. Proxy contracts that need a sibling container use a dedicated `nl-test-net-<label>` network.
+5. The container helpers start every container with `--network none` unless the spec names a `network`. Proxy contracts that need a sibling container use a dedicated `nl-test-net-<label>` network.
 6. HTTP probes run inside the container with `docker exec`, against `localhost`.
 7. The suite has no normalizer and no output scrubbing. If a captured value would need scrubbing, the capture is wrong.
 
@@ -65,7 +65,7 @@ Two forms exist. Both are declared in code and created by helpers.
 
 1. Every container carries the label `nl-test.suite=<label>` and a name that starts with `nl-test-`.
 2. Each test removes its containers when it ends. The container helpers register every container they create; the runner removes all registered containers when the test ends, including after an assertion failure.
-3. Before the run starts, the runner removes leftover containers and volumes that carry the suite label. A crashed earlier run leaves nothing behind.
+3. Before the run starts, the runner removes leftover containers, volumes, and networks that carry the suite label. A crashed earlier run leaves nothing behind.
 4. `--keep` spares the containers of failed tests. The failure output names the kept containers.
 5. Containers run with `--rm`-equivalent cleanup semantics: `remove` stops and removes in one step.
 
@@ -79,7 +79,7 @@ Contracts never share containers, networks, or volumes. Every contract creates i
 
 S8 rules, restated as helper behaviour:
 
-1. Every wait is `pollUntil(tryFn, {deadlineMs, intervalMs})`. It retries `tryFn` until it resolves truthy or the deadline passes. An error thrown by `tryFn` is recorded and retried; the deadline error carries the last error.
+1. Every wait is `pollUntil(tryFn, {deadlineMs, intervalMs})`. It retries `tryFn` until it resolves truthy or the deadline passes. An error thrown by `tryFn` is recorded and retried; the deadline error carries the last error. An error thrown by `tryFn` that carries the property `retryable: false` is rethrown immediately and is not retried. A contract uses it when its container stopped during boot, so the failure comes at once with the named reason.
 2. No fixed sleep exists anywhere in the suite.
 3. Boot readiness has one definition: `docker exec ... supervisorctl status` reports every program `RUNNING`, and the HTTP probe answers. The poll deadline is per contract, not global; the plan does not state the values. The implementing agent picks them in phase 1 and keeps them generous, because the daemon may be loaded.
 4. No test asserts how long anything took. A deadline is a timeout, not an expectation.
@@ -89,4 +89,4 @@ S8 rules, restated as helper behaviour:
 
 The two output streams stay separate everywhere; no helper merges them. This is a lesson-6 rule.
 
-`startDetached` uses one sequence for every start: `docker create`, then the copy of the consumer setup, then `docker start --attach`, run in the background through `child_process.spawn` with two pipes. It returns a handle. `bootLog` returns what the two pipes collected. `runAttached` uses the same sequence in the foreground and returns the exit code and the two streams. When `docker start --attach` does not forward the exit code, the helper reads it with `docker inspect` before it removes the container. The Docker API over its socket is the allowed alternative. `docker logs` merges the streams, so it is not allowed for `bootLog`.
+`startDetached` uses one sequence for every start: `docker create`, then the copy of the consumer setup, then `docker start --attach`, run in the background through `child_process.spawn` with two pipes. It returns a handle. `startDetached` returns its handle when the state of the container is `running` or `exited`. The helper polls the state with a deadline of 30 seconds and an interval of 100 milliseconds. The reason: without that wait, the first `docker exec` can reach a container that is still in the state `created` and fails with `is not running`. `bootLog` returns what the two pipes collected. `runAttached` uses the same sequence in the foreground and returns the exit code and the two streams. The two streams of an attached run contain the entrypoint's boot log before the output of the command. A contract matches the command output as lines, for example `/^hello world$/m`, never as the whole stream. When `docker start --attach` does not forward the exit code, the helper reads it with `docker inspect` before it removes the container. The Docker API over its socket is the allowed alternative. `docker logs` merges the streams, so it is not allowed for `bootLog`.

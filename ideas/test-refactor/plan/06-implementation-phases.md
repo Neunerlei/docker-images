@@ -4,6 +4,8 @@ Task tables use four columns: the dotted id, the task in imperative form, its de
 
 ## Phase 1 — Foundations
 
+> **Status (2026-12-18):** Tasks 1.1.1 to 1.2.5 and 1.3.1 are done. Task 1.3.2 is written and validated locally; its CI-side half is open until the maintainer pushes the branch. Tasks 1.3.3 and 1.3.4 are done locally; the CI-side half completes when the maintainer pushes the branch. Task 1.3.5 waits for `[?]` OQ2.
+
 > **Goal:** One green baseline contract per build, in CI, with a measured runtime.
 
 ### Phase 1.1 — CLI and helpers
@@ -11,7 +13,7 @@ Task tables use four columns: the dotted id, the task in imperative form, its de
 | # | Task | Dependencies | Notes |
 |---|---|---|---|
 | 1.1.1 | Create `tests/package.json` with `"type": "module"` and scripts only; no dependencies, no lockfile | — | Node 22+ on the host; Node 24 in CI |
-| 1.1.2 | Implement `tests/lib/builds.mjs` with the builds table, `resolveBuild`, `resolveTarget`, `selectedBuilds`, and `BuildNotSelected` | 1.1.1 | The table is the one in [`04-02-build-and-environment.md`](04-02-build-and-environment.md) |
+| 1.1.2 | Implement `tests/lib/builds.mjs` with the builds table, `resolveBuild`, `resolveTarget`, `targetOrSkip`, `selectedBuilds`, and `BuildNotSelected` | 1.1.1 | The table is the one in [`04-02-build-and-environment.md`](04-02-build-and-environment.md) |
 | 1.1.3 | Implement `tests/lib/image-build.mjs` with `buildImage`, `buildConsumerImage`, and release parity | 1.1.2 | Named contexts, `SOURCE_IMAGE`, platform, `nl-test/` tags; never push |
 | 1.1.4 | Implement `tests/lib/containers.mjs` with `startDetached`, `runAttached`, `exec`, `remove`, `removeLeftovers` | 1.1.2 | `exec` always uses `-i`; streams stay separate; registration for per-test cleanup; namespace per [`01-01-contracts-and-stability.md`](01-01-contracts-and-stability.md) |
 | 1.1.5 | Implement `tests/lib/wait.mjs` with `pollUntil` | 1.1.1 | Deadline plus interval; recorded last error; no sleep |
@@ -33,9 +35,9 @@ Task tables use four columns: the dotted id, the task in imperative form, its de
 
 | # | Task | Dependencies | Notes |
 |---|---|---|---|
-| 1.3.1 | Write the `lint` job: shellcheck and actionlint from pinned images; gate `tests/` and `.github/`; report-only for `src/` | 1.1.8 | The table in [`04-07-ci.md`](04-07-ci.md); digest pins recorded in the workflow. This task measures the `src/` findings again and records the result |
+| 1.3.1 | Write the `lint` job: shellcheck and actionlint from pinned images; gate `tests/` and `.github/workflows/tests.yml`; report-only for `src/` and the other workflow files | 1.1.8 | The table in [`04-07-ci.md`](04-07-ci.md); the two image pins recorded in the workflow. Done; the workflow records the `src/` measurement in a comment |
 | 1.3.2 | Write `.github/workflows/tests.yml`: triggers, per-build matrix, Docker Hub login, Node setup, `NL_TEST_LABEL` | 1.2.1, 1.2.2, 1.2.3, 1.2.4, 1.2.5, 1.3.1 | Per [`04-07-ci.md`](04-07-ci.md); `build-engine.yml` is not touched. The CI-side half completes when the maintainer pushes the branch; local validation is actionlint plus the same commands run locally |
-| 1.3.3 | Measure the runtime per build on a GitHub-hosted runner and record the numbers in [`07-open-questions.md`](07-open-questions.md) | 1.3.2 | Answers `[?]` OQ2; S7 target: at most 10 minutes per build. The CI-side half completes when the maintainer pushes the branch; local validation is actionlint plus the same commands run locally |
+| 1.3.3 | Measure the runtime per build on a GitHub-hosted runner and record the numbers in [`07-open-questions.md`](07-open-questions.md) | 1.3.2 | Answers `[?]` OQ2; S7 target: at most 10 minutes per build. The local half is done and recorded in OQ2 of [`07-open-questions.md`](07-open-questions.md): 71 s wall-clock per full run, twice in a row, on 2026-12-18. The CI-side half completes when the maintainer pushes the branch; local validation is actionlint plus the same commands run locally |
 | 1.3.4 | Run the full suite twice in a row, locally and in CI, with no manual step between the runs | 1.3.2 | Proves S6. The CI-side half completes when the maintainer pushes the branch; local validation is actionlint plus the same commands run locally |
 | 1.3.5 | Add Docker layer caching to the workflow jobs: per-build weekly scope, `cache-to` only on `main` | 1.3.3 | `[?]` OQ2 decides whether this task is needed at all |
 
@@ -166,7 +168,7 @@ Eleven sub-phases. Their files are disjoint, so the sub-phases can run in parall
 
 | # | Question | Blocks |
 |---|---|---|
-| OQ1 | Does shellcheck become a gate for `src/`, and who cleans the 68 findings? | Nothing in this plan; report-only is the default |
+| OQ1 | Does shellcheck become a gate for `src/`, and who cleans the 66 findings at warning level or above? | Nothing in this plan; report-only is the default |
 | OQ2 | Is the runtime target of S7 reached? | 1.3.5, the caching tasks of [`04-07-ci.md`](04-07-ci.md) |
 | OQ3 | Which base image does the deferred php-nginx build from the 8.2 directory use for tests? | The deferred phase only; no task in this plan |
 | OQ4 | Is the plan directory removed when the suite lands? | 6.2 |

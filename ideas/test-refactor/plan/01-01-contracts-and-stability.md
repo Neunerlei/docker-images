@@ -61,14 +61,19 @@ Contracts import only from `tests/lib/`, `node:test`, and `node:assert/strict`. 
 
 | Module | Exports |
 |---|---|
-| `tests/lib/builds.mjs` | `BUILDS`, `resolveBuild(name)`, `resolveTarget(build)`, `selectedBuilds()`, `BuildNotSelected` |
+| `tests/lib/builds.mjs` | `BUILDS`, `resolveBuild(name)`, `resolveTarget(build)`, `targetOrSkip(t, build)`, `selectedBuilds()`, `BuildNotSelected` |
 | `tests/lib/image-build.mjs` | `buildImage(build, {label})`, `buildUnitImage(build, {label})`, `buildConsumerImage({base, dockerfile, slug, label})` |
 | `tests/lib/containers.mjs` | `startDetached(spec)`, `runAttached(spec)`, `exec(handle, cmd, options)`, `remove(handle)`, `removeLeftovers(label)` |
 | `tests/lib/wait.mjs` | `pollUntil(tryFn, {deadlineMs, intervalMs})` |
 | `tests/lib/boot-log.mjs` | `bootLog(handle)`, `warningLines(log)`, `assertWarningSet(log, phrases)` |
 | `tests/lib/consumer-setup.mjs` | `createConsumerSetup({files, env})` |
 
-`resolveTarget(build)` returns the image reference of the run for that build. When the run selected other builds only, it throws a `BuildNotSelected` error. The runner turns that error into a skipped test with the reason `build not selected: <build>`.
+`resolveTarget(build)` returns the image reference of the run for that build. When the run selected other builds only, `resolveTarget` throws `BuildNotSelected`; `targetOrSkip` turns it into a skip. `targetOrSkip(t, build)` returns what `resolveTarget(build)` returns. When `resolveTarget` throws `BuildNotSelected`, `targetOrSkip` calls `t.skip('build not selected: <build>')` and returns `null`. Every test that targets a build starts with exactly these two lines, and returns when the result is `null`:
+
+```js
+const image = targetOrSkip(t, 'nginx');
+if (image === null) return;
+```
 
 `exec` always calls `docker exec` with `-i`. The two output streams stay separate everywhere; no helper merges them. `startDetached` spawns the container attached in the background and keeps the two pipes open; `bootLog` returns what the pipes collected. `docker logs` merges the streams, so no helper uses it for `bootLog`. `assertWarningSet` matches stable literal phrases, not complete lines.
 

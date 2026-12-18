@@ -20,8 +20,9 @@
 // rule 5); the `network` field selects a dedicated Docker network instead.
 //
 // The optional `mounts` field (04-02-build-and-environment.md "Mounts") is an
-// array of { type: 'bind', source, target, readOnly? } or
-// { type: 'volume', name, target, readOnly? }. A bind source must be a
+// array of { type: 'bind', source, target, readOnly? },
+// { type: 'volume', name, target, readOnly? } or
+// { type: 'tmpfs', target, sizeBytes?, readOnly? }. A bind source must be a
 // directory the suite created under its temporary directory (a path under the
 // operating system's temporary directory whose name carries the suite's
 // nl-test- prefix — the createConsumerSetup() directory is such a directory);
@@ -30,11 +31,21 @@
 // checkout. For a volume the helper creates the volume when it does not
 // exist, registers it for cleanup, and gives it the suite label
 // nl-test.suite=<label> and the name nl-test-vol-<file id>-<slug>-<n>
-// (01-01-contracts-and-stability.md "The label and tag namespace").
+// (01-01-contracts-and-stability.md "The label and tag namespace"). A tmpfs
+// entry mounts a tmpfs at an absolute path inside the container; a sizeBytes
+// of a positive integer bounds it. The `readOnly` spec field makes the root
+// filesystem of the container read-only (--read-only); the read-only
+// filesystem contract pairs it with tmpfs mounts for the writable paths.
+//
+// The optional `network` field of a spec takes the name createNetwork(slug)
+// returned: a dedicated bridge network nl-test-net-<label>-f<file id>-<slug>-<n>
+// carrying the suite label, registered for cleanup. On a user-defined network
+// /etc/resolv.conf names the embedded DNS 127.0.0.11.
 //
 // Stable surface (01-01-contracts-and-stability.md): this module exports
 // exactly startDetached(spec), runAttached(spec), exec(handle, cmd, options),
-// remove(handle) and removeLeftovers(label).
+// stateOf(handle), createNetwork(slug), remove(handle) and
+// removeLeftovers(label).
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -50,12 +61,14 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const TEMP_ROOT = fs.realpathSync(os.tmpdir());
 const slugCounters = new Map();
 const volumeCounters = new Map();
+const networkCounters = new Map();
 
 /**
  * Starts a container in the background and returns a handle.
  *
  * @param {{ image: string, name: string, cmd?: string[], env?: Record<string, string>,
- *           custom?: unknown, network?: string, mounts?: MountSpec[] }} spec
+ *           custom?: unknown, network?: string, mounts?: MountSpec[],
+ *           readOnly?: boolean }} spec
  *   - `cmd` is the container command as an argument array; without `cmd` the
  *     image command runs.
  *   - `env` adds environment variables.
@@ -63,8 +76,9 @@ const volumeCounters = new Map();
  *     created container before it starts.
  *   - `network` selects a Docker network; without it the container starts with
  *     --network none.
- *   - `mounts` adds bind mounts of suite-created directories and suite volumes
- *     (see "Mounts" below and 04-02-build-and-environment.md).
+ *   - `mounts` adds bind mounts of suite-created directories, suite volumes
+ *     and tmpfs mounts (see "Mounts" below and 04-02-build-and-environment.md).
+ *   - `readOnly` makes the root filesystem of the container read-only.
  * @returns {Promise<{ name: string, image: string }>} the handle; bootLog()
  *   reads the collected streams from it.
  */
@@ -111,7 +125,8 @@ export async function startDetached(spec) {
  * `cmd` is required (the container command is the subject of these runs).
  *
  * @param {{ image: string, name: string, cmd: string[], env?: Record<string, string>,
- *           custom?: unknown, network?: string, mounts?: MountSpec[] }} spec
+ *           custom?: unknown, network?: string, mounts?: MountSpec[],
+ *           readOnly?: boolean }} spec
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
  */
 export async function runAttached(spec) {
@@ -151,6 +166,33 @@ export async function exec(handle, cmd, options = {}) {
 }
 
 /**
+ * Returns the state of the container of a handle: `{ status, exitCode }`.
+ * `status` is the Docker state (for example `running` or `exited`); `exitCode`
+ * is the container's exit code and `null` while the container runs. A contract
+ * uses it to observe that a container stopped and with which code.
+ *
+ * @param {{ name: string } | string} handle - a startDetached() handle or a container name
+ * @returns {Promise<{ status: string, exitCode: number | null }>}
+ */
+export async function stateOf(handle) {
+  const name = containerNameOf(handle);
+  const inspect = await runDocker(['inspect', '-f', '{{json .State}}', name]);
+  if (inspect.exitCode !== 0) {
+    throw new Error(`docker inspect failed for ${name}:\n${inspect.stderr.trim()}`);
+  }
+  let state;
+  try {
+    state = JSON.parse(inspect.stdout.trim());
+  } catch {
+    throw new Error(`could not parse the state of ${name}: ${inspect.stdout.trim()}`);
+  }
+  return {
+    status: state.Status,
+    exitCode: state.Status === 'running' ? null : state.ExitCode,
+  };
+}
+
+/**
  * Stops and removes the container of a handle in one step. Removing an already
  * removed container is a no-op.
  */
@@ -163,6 +205,33 @@ export async function remove(handle) {
   if (handle && handle._proc && handle._proc.exitCode === null) {
     try { handle._proc.kill(); } catch { /* the attach client is already gone */ }
   }
+}
+
+/**
+ * Creates a dedicated bridge network for contracts that need one (proxy
+ * contracts with sibling containers, the resolver contract): the network is
+ * named nl-test-net-<label>-f<file id>-<slug>-<n> (the same counting as
+ * container names, f0 without NL_TEST_FILE_ID), carries the suite label
+ * nl-test.suite=<label>, and is registered for cleanup. The `network` field of
+ * a startDetached()/runAttached() spec takes the returned name.
+ *
+ * @param {string} slug - a name-safe slug of the contract's choosing
+ * @returns {Promise<string>} the network name
+ */
+export async function createNetwork(slug) {
+  if (typeof slug !== 'string' || !CONTAINER_NAME_RE.test(slug)) {
+    throw new TypeError(`createNetwork: slug must match ${CONTAINER_NAME_RE.source}`);
+  }
+  const label = suiteLabel();
+  const next = (networkCounters.get(slug) ?? 0) + 1;
+  networkCounters.set(slug, next);
+  const name = `nl-test-net-${label}-f${fileIdOf()}-${slug}-${next}`;
+  await dockerOrThrow(
+    ['network', 'create', '--driver', 'bridge', '--label', `nl-test.suite=${label}`, name],
+    `docker network create failed for ${name}`,
+  );
+  register({ kind: 'network', name });
+  return name;
 }
 
 /**
@@ -215,6 +284,12 @@ function createArgs(spec, mountArgs = []) {
     // build or an explicit --image override; a missing image must fail fast.
     '--pull', 'never',
   ];
+  if (spec.readOnly !== undefined) {
+    if (typeof spec.readOnly !== 'boolean') {
+      throw new TypeError('startDetached/runAttached: readOnly must be a boolean');
+    }
+    if (spec.readOnly) args.push('--read-only');
+  }
   args.push(...mountArgs);
   for (const [key, value] of Object.entries(spec.env ?? {})) args.push('-e', `${key}=${value}`);
   args.push(spec.image);
@@ -228,13 +303,15 @@ function createArgs(spec, mountArgs = []) {
 
 /**
  * @typedef {Object} MountSpec
- * @property {'bind'|'volume'} type
+ * @property {'bind'|'volume'|'tmpfs'} type
  * @property {string} [source] - bind: an absolute path of a directory the
  *   suite created under its temporary directory (never inside the checkout)
  * @property {string} [name] - volume: the slug of the suite volume; the helper
  *   mounts it as nl-test-vol-<file id>-<slug>-<n> and creates the volume with
  *   the suite label when it does not exist
  * @property {string} target - the mount point inside the container
+ *   (absolute; for tmpfs: the tmpfs mount point)
+ * @property {number} [sizeBytes] - tmpfs: the tmpfs size bound in bytes
  * @property {boolean} [readOnly]
  */
 
@@ -255,7 +332,7 @@ async function resolveMountArgs(mounts) {
   const args = [];
   for (const [index, mount] of mounts.entries()) {
     if (!mount || typeof mount !== 'object' || Array.isArray(mount)) {
-      throw new TypeError(`mounts[${index}] must be an object of { type, source|name, target, readOnly? }`);
+      throw new TypeError(`mounts[${index}] must be an object of { type, source|name|target, target, sizeBytes?, readOnly? }`);
     }
     if (mount.readOnly !== undefined && typeof mount.readOnly !== 'boolean') {
       throw new TypeError(`mounts[${index}]: readOnly must be a boolean`);
@@ -270,8 +347,19 @@ async function resolveMountArgs(mounts) {
       assertTarget(mount.target, index);
       const volume = await ensureVolume(mount.name);
       args.push('--mount', `type=volume,source=${volume},target=${mount.target}${readOnly}`);
+    } else if (mount.type === 'tmpfs') {
+      assertTarget(mount.target, index);
+      const options = [];
+      if (mount.readOnly === true) options.push('ro');
+      if (mount.sizeBytes !== undefined) {
+        if (!Number.isInteger(mount.sizeBytes) || mount.sizeBytes <= 0) {
+          throw new TypeError(`mounts[${index}]: sizeBytes must be a positive integer, got ${JSON.stringify(mount.sizeBytes)}`);
+        }
+        options.push(`size=${mount.sizeBytes}`);
+      }
+      args.push('--tmpfs', options.length > 0 ? `${mount.target}:${options.join(',')}` : mount.target);
     } else {
-      throw new TypeError(`mounts[${index}]: type must be "bind" or "volume", got ${JSON.stringify(mount.type)}`);
+      throw new TypeError(`mounts[${index}]: type must be "bind", "volume" or "tmpfs", got ${JSON.stringify(mount.type)}`);
     }
   }
   return args;
@@ -333,13 +421,9 @@ function assertVolumeSlug(name, index) {
  */
 async function ensureVolume(slug) {
   const label = suiteLabel();
-  const fileId = process.env.NL_TEST_FILE_ID ?? '0';
-  if (!/^\d+$/.test(fileId)) {
-    throw new Error(`invalid NL_TEST_FILE_ID: ${JSON.stringify(fileId)} (expected a non-negative integer)`);
-  }
   const next = (volumeCounters.get(slug) ?? 0) + 1;
   volumeCounters.set(slug, next);
-  const name = `nl-test-vol-${fileId}-${slug}-${next}`;
+  const name = `nl-test-vol-${fileIdOf()}-${slug}-${next}`;
   const inspect = await runDocker(['volume', 'inspect', name]);
   if (inspect.exitCode !== 0) {
     await dockerOrThrow(
@@ -351,6 +435,15 @@ async function ensureVolume(slug) {
   return name;
 }
 
+/** The suite file id of this contract file: NL_TEST_FILE_ID, or 0. */
+function fileIdOf() {
+  const fileId = process.env.NL_TEST_FILE_ID ?? '0';
+  if (!/^\d+$/.test(fileId)) {
+    throw new Error(`invalid NL_TEST_FILE_ID: ${JSON.stringify(fileId)} (expected a non-negative integer)`);
+  }
+  return fileId;
+}
+
 function nextContainerName(slug, label) {
   const next = (slugCounters.get(slug) ?? 0) + 1;
   slugCounters.set(slug, next);
@@ -358,11 +451,7 @@ function nextContainerName(slug, label) {
   // by the runner to the file's index): two contract files that use the same
   // slug cannot collide under --parallel greater than 1. A file run directly
   // with node --test has no file id and uses f0.
-  const fileId = process.env.NL_TEST_FILE_ID ?? '0';
-  if (!/^\d+$/.test(fileId)) {
-    throw new Error(`invalid NL_TEST_FILE_ID: ${JSON.stringify(fileId)} (expected a non-negative integer)`);
-  }
-  return `nl-test-${label}-f${fileId}-${slug}-${next}`;
+  return `nl-test-${label}-f${fileIdOf()}-${slug}-${next}`;
 }
 
 function containerNameOf(handle) {

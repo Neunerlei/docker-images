@@ -605,6 +605,7 @@ async function runContractFile(file, env) {
     failed: false,
     keptContainers: [],
     keptVolumes: [],
+    keptNetworks: [],
     diagnostics: [],
     registryFile: env.NL_TEST_REGISTRY,
   };
@@ -773,22 +774,32 @@ function reportResult(result) {
 
 /**
  * Removes the resources the contract file registered: containers (spared by
- * --keep on a failed contract), suite-created volumes (same sparing rule) and
- * the temporary directories of consumer setups (always — the containers hold
- * copies, the temporary files are not needed for inspection).
+ * --keep on a failed contract), suite-created volumes (same sparing rule),
+ * networks (same sparing rule — a network is removed after its containers,
+ * which the reverse iteration below guarantees) and the temporary directories
+ * of consumer setups (always — the containers hold copies, the temporary files
+ * are not needed for inspection).
  */
 async function cleanupAfterFile(result, { keep }) {
   const entries = readRegistry(result.registryFile);
-  for (const entry of entries) {
-    if (entry.kind === 'container' || entry.kind === 'volume') {
+  // The registry is in creation order — a network is created before the
+  // containers that join it, a volume before the containers that mount it —
+  // so the reverse order removes containers before the resources they hold.
+  for (const entry of entries.slice().reverse()) {
+    if (entry.kind === 'container' || entry.kind === 'volume' || entry.kind === 'network') {
       if (keep) {
-        // --keep spares both, but they are named separately in the failure
-        // output: kept containers and kept volumes.
+        // --keep spares them, but they are named separately in the failure
+        // output: kept containers, kept volumes, kept networks.
         if (entry.kind === 'container') result.keptContainers.push(entry.name);
-        else result.keptVolumes.push(entry.name);
+        else if (entry.kind === 'volume') result.keptVolumes.push(entry.name);
+        else result.keptNetworks.push(entry.name);
         continue;
       }
-      const args = entry.kind === 'container' ? ['rm', '-f', entry.name] : ['volume', 'rm', entry.name];
+      const args = entry.kind === 'container'
+        ? ['rm', '-f', entry.name]
+        : entry.kind === 'volume'
+          ? ['volume', 'rm', entry.name]
+          : ['network', 'rm', entry.name];
       const removal = await runCapture('docker', args);
       if (removal.exitCode !== 0 && !/no such/i.test(removal.stderr)) {
         process.stderr.write(`cleanup failed for ${entry.kind} ${entry.name}:\n${removal.stderr.trim()}\n`);
@@ -901,6 +912,9 @@ function exitCodeOf(results, options, timings) {
       }
       if (kind === 'contract' && result.keptVolumes.length > 0) {
         console.log(`kept volumes: ${result.keptVolumes.join(', ')}`);
+      }
+      if (kind === 'contract' && result.keptNetworks.length > 0) {
+        console.log(`kept networks: ${result.keptNetworks.join(', ')}`);
       }
     }
   }

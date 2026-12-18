@@ -1,0 +1,9 @@
+{
+  "name": "@docker-images/tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs",
+    "list": "node run.mjs --list"
+  }
+}

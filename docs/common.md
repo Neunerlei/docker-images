@@ -239,7 +239,7 @@ One behavior change without its own guide: gunicorn's supervisor stop wait rises
 **[Breaking changes](./breaking-changes/)** — changes that should normally not affect you, unless your project does something really special. There is no migration period; each note says what changed, who is affected and how to fix it. Current changes:
 
 - [2026-12-16: node-nginx on the slim base](./breaking-changes/2026-12-16-node-nginx-slim-base.md) — no compiler toolchain, no imagemagick/mercurial/subversion, no `ps`/`gpg`; install what a step needs in that stage
-- [2026-12-16: Packages Are Installed Without Recommends](./breaking-changes/2026-12-16-apt-install-without-recommends.md) — images contain only the packages they list plus hard dependencies: php-nginx loses `mesa-vulkan-drivers`, all images lose `patch` and `xauth`; python-nginx keeps its C/C++ toolchain (deprecated, see the [migration guide](./migration/2026-12-17-python-nginx-without-compiler.md))
+- [2026-12-16: Packages Are Installed Without Recommends](./breaking-changes/2026-12-16-apt-install-without-recommends.md) — images contain only the packages they list plus hard dependencies: php-nginx loses `mesa-vulkan-drivers`, all images lose `xauth`; `patch` and `less` stay as explicit default dependencies; python-nginx keeps its C/C++ toolchain (deprecated, see the [migration guide](./migration/2026-12-17-python-nginx-without-compiler.md))
 - [2026-12-16: php-nginx Without the WebP Tools](./breaking-changes/2026-12-16-php-nginx-without-webp-tools.md) — the `webp` command-line tools (`cwebp`, `dwebp`, `webpmux`, …) are no longer preinstalled (≈ 280 MB of OpenGL/Mesa/LLVM dependencies); gd keeps WebP support; install `webp` in your own base stage if you call the tools
 
 ## Customizing the Container

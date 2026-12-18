@@ -9,7 +9,7 @@ The full Node image is Debian plus the `buildpack-deps` toolchain: compilers, he
 - **The C/C++ toolchain** from `buildpack-deps`: `gcc`, `g++`, `make`, `autoconf`, `automake`, `binutils` and the development headers (`libc6-dev`, `libssl-dev`, `zlib1g-dev`, …).
 - **Tools that came with it:** ImageMagick (`convert`, …), `mercurial`, `subversion`, `procps` (`ps`, `top`, …) and `gnupg` (`gpg`).
 
-What stays, because the image installs it itself or Node ships it: `node`, `npm`, `npx`, `corepack`, `yarn`, `pnpm`, nginx, supervisor, `git`, `curl`, `wget`, `openssl`, `openssh-client`, `less`, `python3` (supervisor's runtime — also what node-gyp needs), `7zip`, `nano`, `gosu`.
+What stays, because the image installs it itself or Node ships it: `node`, `npm`, `npx`, `corepack`, `yarn`, `pnpm`, nginx, supervisor, `git`, `curl`, `wget`, `openssl`, `openssh-client`, `less`, `patch`, `python3` (supervisor's runtime — also what node-gyp needs), `7zip`, `nano`, `gosu`.
 
 ## Who Is Affected
 

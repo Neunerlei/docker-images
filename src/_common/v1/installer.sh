@@ -262,6 +262,11 @@ declare -a default_flags=(
     # installed without recommends — without less, "git log" prints nothing
     # in a terminal.
     "--add-dependency" "less"
+    # git only RECOMMENDS patch too. Measured on 2026-12-18: php-nginx ships
+    # it with its base image and python-nginx keeps it through build-essential's
+    # hard dependency dpkg-dev, so the explicit default makes all four images
+    # consistent; less is the precedent.
+    "--add-dependency" "patch"
     "--add-dependency" "nano"
     "--add-dependency" "supervisor"
     "--add-dependency" "gosu"

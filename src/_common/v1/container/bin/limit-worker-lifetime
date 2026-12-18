@@ -74,8 +74,7 @@
 # control, async jobs keep the default dispositions; the `trap -` in the
 # exec chain is belt-and-braces. Job-status notifications bash prints while
 # reaping killed jobs are the same stderr noise class the wrapper produces
-# without set -m, and never reach a golden (the live-golden scenario kills
-# nothing).
+# without set -m.
 #
 # Signal scope: the pdeathsig covers the direct child; a command that spawns
 # its own children keeps them alive across a forced kill — the same

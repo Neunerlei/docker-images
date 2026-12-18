@@ -6,8 +6,7 @@
 # entrypoint.sh (search for "legacy_warn_about_compiled_sources"), drop the
 # "--deprecate-compilers" flag together with the compiler packages from the
 # Dockerfile that uses it (src/python-nginx/<version>/Dockerfile), remove the
-# scenario tests/scenarios/compiler-deprecation and the unit test
-# tests/unit/legacy-compiler-deprecation.bats, then note the removal in the
+# test that covers this layer together with it, then note the removal in the
 # migration guide. See docs/contributing.md, "Legacy compatibility layers
 # (legacy.d)".
 #
@@ -42,11 +41,12 @@
 # Call site: entrypoint.sh, right after the installer registry is sourced
 # (the registry carries the record path for images that opted in).
 function legacy_warn_about_compiled_sources() {
-    # Lowercase on purpose: an internal record path, not a template variable.
-    # An exported CONTAINER_* constant would change the variable snapshot of
-    # every scenario on every image for the sake of one image. The installer
-    # writes the path into the generated installer registry for images that
-    # opted in; everywhere else the variable is unset and this layer is inert.
+    # Lowercase on purpose: the record path is an internal value, not a
+    # configuration value. An exported CONTAINER_* constant would be visible
+    # to every process in every image that uses this layer, for the sake of
+    # one image. The installer writes the path into the generated installer
+    # registry for images that opted in; everywhere else the variable is
+    # unset and this layer is inert.
     local record="${container_compile_deprecation_record:-}"
     [ -n "${record}" ] && [ -e "${record}" ] || return 0
 

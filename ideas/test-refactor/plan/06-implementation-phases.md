@@ -150,15 +150,38 @@ Eleven sub-phases. Their files are disjoint, so the sub-phases can run in parall
 
 ## Phase 5 — Documentation and coverage check
 
+> **Status (2026-12-18):** Tasks 5.1 to 5.3 are done. Task 5.4 is done. The reviewer compared the previous suite with the new contracts: of 60 previous scenarios, 44 are covered in their documented substance. 16 documented behaviours have no contract yet. 13 behaviours the previous suite pinned are documented nowhere. 12 mechanics were dropped on purpose. Task 5.5 is in progress: contracts for the 16 behaviours, in two groups (environment files and derivation; workers, build mode and ownership).
+
 | # | Task | Dependencies | Notes |
 |---|---|---|---|
 | 5.1 | Write `tests/README.md` | 2a.11, 2b.11, 3.11.2, 4.2 | The contents list of [`04-09-documentation.md`](04-09-documentation.md) |
 | 5.2 | Rewrite the Testing section of `docs/contributing.md` | 5.1 | Together with 5.3; the house rule |
 | 5.3 | Update the suite pointer in `skills/neunerlei-docker-images/SKILL.md` to the new suite | 5.1 | The skill already carries an interim pointer line; change it together with 5.2 |
 | 5.4 | A reviewer (not an implementer) compares the external copy of the former suite with the new contracts and lists behaviours without coverage | 5.1 | D21: only reviewers touch the external copy; the list goes into [`07-open-questions.md`](07-open-questions.md) |
-| 5.5 | Turn the listed behaviours into contracts, but only where the documentation states them | 5.4 | D7; undocumented items stay listed, not tested |
+| 5.5 | Turn the listed behaviours into contracts, but only where the documentation states them | 5.4, 5.5.1, 5.5.2, 5.5.3, 5.5.4, 5.5.5, 5.5.6, 5.5.7, 5.5.8, 5.5.9, 5.5.10, 5.5.11, 5.5.12 | D7; undocumented items stay listed, not tested |
 
 **Acceptance:** The three documentation pieces exist and name the same commands and surfaces. The reviewer list exists in [`07-open-questions.md`](07-open-questions.md), and every documented item on it has a contract.
+
+### Phase 5.5 — contracts from the coverage check
+
+> **Goal:** The 16 documented behaviours of the coverage-check section in [`04-05-feature-coverage.md`](04-05-feature-coverage.md) get contract changes or new contract files.
+
+| # | Task | Dependencies | Notes |
+|---|---|---|---|
+| 5.5.1 | Extend the three `env-derivation.test.mjs` files (node-nginx, python-nginx, php-nginx): an env-file `ENVIRONMENT=development` re-derives the runtime environment family | 1.1.8 | Coverage-check rows 1 |
+| 5.5.2 | Extend `features/common/env-files.test.mjs`: env-file HTTPS rendering; a `*.env.sh` input reaches the derived variables | 1.1.8 | Coverage-check rows 2 and 4 |
+| 5.5.3 | Extend `features/common/derived-vars.test.mjs`: the derived body size renders as `client_max_body_size` | 1.1.8 | Coverage-check row 3 |
+| 5.5.4 | Extend `features/common/user-owned-dirs.test.mjs`: a custom serve root from an env file gets its ownership fixed | 1.1.8 | Coverage-check row 5 |
+| 5.5.5 | Extend `features/common/filename-markers.test.mjs`: `feat-*` markers select env files | 1.1.8 | Coverage-check row 6 |
+| 5.5.6 | Extend `features/common/resolver.test.mjs`: the resolver detection collects several nameservers in order | 1.1.8, 1.1.4 | Coverage-check row 7; needs `dns` in the container specs |
+| 5.5.7 | Extend the build-mode migration contract: work-data changes survive boots after `--allow-boot`; repeated runs keep working; `--allow-boot` removes an earlier marker | 1.1.8, 1.1.3 | Coverage-check rows 8 and 9; consumer images |
+| 5.5.8 | Extend `features/node-nginx/worker-lifetime.test.mjs`: jitter spread; `SIGKILL` after the stop wait; crash keeps its exit code, the recycling exit is `0` | 1.1.8 | Coverage-check rows 10 to 12 |
+| 5.5.9 | Write `features/node-nginx/worker-stop.test.mjs`: a graceful `docker stop` reaches a managed worker inside the grace period | 1.1.8, 1.1.4 | Coverage-check row 13; new contract; needs `stop` in `tests/lib/containers.mjs` |
+| 5.5.10 | Extend `features/nginx/proxy-command-backends.test.mjs`: an explicit `PROXY_<KEY>_STOP_WAIT_SECS` renders as the program's `stopwaitsecs`, default `10` | 1.1.8 | Coverage-check row 14 |
+| 5.5.11 | Write `features/php-nginx/fpm-home.test.mjs`: the `HOME` of the php-fpm workers comes from the passwd entry of www-data | 1.1.8 | Coverage-check row 15; new contract |
+| 5.5.12 | Write `features/python-nginx/venv-owner.test.mjs`: `/opt/venv` belongs to `www-data` | 1.1.8 | Coverage-check row 16; new contract |
+
+**Acceptance:** The 16 behaviours have assertions in their contract files. The coverage-check section of [`04-05-feature-coverage.md`](04-05-feature-coverage.md) and the task list agree.
 
 ## Phase 6 — Close
 

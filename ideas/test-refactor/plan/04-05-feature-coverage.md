@@ -138,6 +138,29 @@ The refuse-to-boot marker, `--allow-boot`, and the legacy invocation are migrati
 
 The boot log promise of the secret-isolation contract is the `Not exporting variable: ` line prefix. That line is an information line, not a warning line. The warning set is not the tool for it. Whole-word matching also keeps the variable export lines of the boot log out of the warning set.
 
+## Behaviours from the coverage check
+
+The reviewer's coverage check of phase 5 found 16 documented behaviours without a contract. This section lists them; the tasks of phase 5.5 in [`06-implementation-phases.md`](06-implementation-phases.md) turn them into contract changes and new contract files.
+
+| Behaviour | Documentation pointer | Contract file | Builds |
+|---|---|---|---|
+| An env-file `ENVIRONMENT=development` re-derives the runtime environment family (`APP_ENV`, `APP_DEBUG`, `FLASK_ENV`, `NODE_ENV`) | `docs/migration/2026-11-17-environment-pipeline.md` › "Behavior Changes on Rebuild"; `docs/common.md` › "The ENVIRONMENT Switch" | the three `features/<image>/env-derivation.test.mjs` | node-nginx, python-nginx, php-nginx |
+| An env-file `DOCKER_PROJECT_PROTOCOL=https` renders the HTTPS configuration (port 443, the redirect, the self-signed warning) | `docs/migration/2026-11-17-environment-pipeline.md` › "Behavior Changes on Rebuild"; `docs/common.md` › "HTTP vs. HTTPS" | `features/common/env-files.test.mjs` | nginx |
+| The derived body size renders as `client_max_body_size` in the running configuration | `docs/nginx.md` › "Configuration via Environment Variables" › row `NGINX_CLIENT_MAX_BODY_SIZE` | `features/common/derived-vars.test.mjs` | nginx |
+| A `*.env.sh` input reaches the derived variables | `docs/migration/2026-11-17-environment-pipeline.md` › "What Changed" | `features/common/env-files.test.mjs` | nginx |
+| A custom serve root from an env file gets its ownership fixed | `docs/migration/2026-11-17-environment-pipeline.md` › "Behavior Changes on Rebuild" | `features/common/user-owned-dirs.test.mjs` | nginx |
+| `feat-*` markers select env files | `docs/migration/2026-11-17-environment-pipeline.md` › "What Changed" | `features/common/filename-markers.test.mjs` | nginx |
+| The resolver detection collects several nameservers in order | `docs/common.md` › "NGINX DNS Resolution" | `features/common/resolver.test.mjs` (needs `dns`) | nginx |
+| Changes a later `RUN` step makes to the work data survive boots after `init-build-env --allow-boot` | `docs/migration/2026-11-12-build-mode-marker-and-variables.md` › "Who Is Affected" | `tests/contracts/migrations/2026-11-12-build-mode-marker-and-variables.test.mjs` | node-nginx |
+| Repeated build-mode runs in one stage keep working; `--allow-boot` removes an earlier marker | `docs/migration/2026-11-12-build-mode-marker-and-variables.md` › "Notes" | `tests/contracts/migrations/2026-11-12-build-mode-marker-and-variables.test.mjs` | node-nginx |
+| The jitter of the worker lifetime spreads the budget between workers | `docs/common.md` › "Worker lifetime recycling" | `features/node-nginx/worker-lifetime.test.mjs` | node-nginx |
+| A managed worker that ignores `SIGTERM` gets `SIGKILL` after `*_WORKER_STOP_WAIT_SECS` | `docs/common.md` › "Worker lifetime recycling" | `features/node-nginx/worker-lifetime.test.mjs` | node-nginx |
+| A crash of a managed worker keeps its exit code; the recycling exit is `0` | `docs/common.md` › "Worker lifetime recycling" | `features/node-nginx/worker-lifetime.test.mjs` | node-nginx |
+| A graceful `docker stop` reaches a managed worker and completes inside the grace period | `docs/common.md` › "Worker lifetime recycling"; `docs/common.md` › "Utility Commands" | `features/node-nginx/worker-stop.test.mjs` (new contract; needs `stop`) | node-nginx |
+| An explicit `PROXY_<KEY>_STOP_WAIT_SECS` renders as the `stopwaitsecs` of the program, default `10` | `docs/nginx.md` › "Backends inside the container" | `features/nginx/proxy-command-backends.test.mjs` | nginx |
+| The `HOME` of the php-fpm workers comes from the passwd entry of www-data | `docs/common.md` › "The www-data Home Directory" | `features/php-nginx/fpm-home.test.mjs` (new contract) | php-nginx |
+| `/opt/venv` belongs to `www-data` | `docs/python-nginx.md` › "Installing Custom Dependencies" | `features/python-nginx/venv-owner.test.mjs` (new contract) | python-nginx |
+
 ## Sources without their own contracts
 
 - `docs/suggested-setup-and-usage.md` recommends consumer setups; it states no image behaviour beyond what the areas above cover. Its compiled-binary recipe is exercised by the proxy-command contracts of area 3.3, and its test-target recipe by the build-mode contracts of area 3.9.

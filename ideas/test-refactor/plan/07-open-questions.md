@@ -53,6 +53,26 @@ Observed while reading the documentation and the source. Listed for a maintainer
 10. The nginx worker processes make their environment unreadable. A scan of process environments inside the container reads the nginx master, supervisord and every other process, never the workers.
 11. `docs/nginx.md` › "Basic Authentication" promises that the error pages stay reachable without credentials; no contract covers that promise yet.
 
+## Undocumented behaviour (found by the coverage check, 2026-12-18)
+
+| # | Behaviour | Note |
+|---|---|---|
+| 1 | An image without `container/entrypoint/image-env.sh` boots cleanly. | The optional file is absent, and nothing else changes. |
+| 2 | Managed workers keep the default dispositions for `SIGINT` and `SIGQUIT`. | The wrapper passes both through with the shell defaults. |
+| 3 | Boot-level pass-through tolerates a leading zero in `*_WORKER_STOP_WAIT_SECS`. | The pass-through path does not validate the shape. |
+| 4 | The log-line formats of `limit-worker-lifetime` (armed, recycling, grace expired). | Three consumer-visible line formats. |
+| 5 | The boot log announces the exact command arguments. | The log line quotes the command before the exec. |
+| 6 | The supervisor program of gunicorn pins `environment=HOME` to the www-data home. | A rendered supervisor setting. |
+| 7 | `/usr/local/lib/node_modules` belongs to `www-data`. | An ownership fact of the node-nginx image. |
+| 8 | The record file of the compiler deprecation and its record-once semantics. | The guide describes the warning, not the record mechanics. |
+| 9 | A `PROXY_<KEY>_COMMAND` delivered by an env file is a full citizen. | The documentation states the container environment only. |
+| 10 | In static mode a proxy command from a `.env` file is ignored without a trace. | The static-mode mirror of item 9. |
+| 11 | A carriage return in a proxy command aborts the boot. | The documentation names line breaks; the carriage return is a separate case. |
+| 12 | A regular variable reaches a `docker exec` shell that runs as `www-data` with an empty stderr, and the 401 challenge carries exactly one `WWW-Authenticate` header. | Two exact wire-level observations. |
+| 13 | The function-level edge cases of the previous unit tier. | openssl unavailable, `mask_var` internals, the registry of `default_var`, unknown markers, work-data staging sync, mount-guard listing, read-only ownership warnings. |
+
+The suite asserts only documented behaviour. Each item needs a documentation statement before it gets a contract.
+
 ## Accepted limitations
 
 - The outside-probe 403 promise of the php-nginx `/fpm-ping` opt-out is not testable from inside the container. The contract asserts the in-container success and the rendered access rule.

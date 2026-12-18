@@ -65,8 +65,9 @@ Contracts import only from `tests/lib/`, `node:test`, and `node:assert/strict`. 
 | Module | Exports |
 |---|---|
 | `tests/lib/builds.mjs` | `BUILDS`, `resolveBuild(name)`, `resolveTarget(build)`, `targetOrSkip(t, build)`, `selectedBuilds()`, `BuildNotSelected` |
-| `tests/lib/image-build.mjs` | `buildImage(build, {label})`, `buildUnitImage(build, {label})`, `buildConsumerImage({base, dockerfile, slug, label})` |
-| `tests/lib/containers.mjs` | `startDetached({image, name, cmd?, env?, custom?, network?, mounts?, readOnly?})`, `runAttached({image, name, cmd, env?, custom?, network?, mounts?, readOnly?})`, `exec(handle, cmd, options)`, `stateOf(handle)`, `createNetwork(slug)`, `remove(handle)`, `removeLeftovers(label)` |
+| `tests/lib/image-build.mjs` | `buildImage(build, {label})`, `buildUnitImage(build, {label, base})`, `buildConsumerImage({base, dockerfile, slug, label})` |
+| `tests/lib/containers.mjs` | `startDetached({image, name, cmd?, env?, custom?, network?, mounts?, readOnly?, dns?})`, `runAttached({image, name, cmd, env?, custom?, network?, mounts?, readOnly?, dns?})`, `exec(handle, cmd, options)`, `stateOf(handle)`, `stop(handle, {timeoutSeconds})`, `createNetwork(slug)`, `remove(handle)`, `removeLeftovers(label)` |
+| `tests/lib/boot.mjs` | `waitUntilReady(container, {http})`, `envOf(container, name)`, `renderedNginxConfig(container)` |
 | `tests/lib/wait.mjs` | `pollUntil(tryFn, {deadlineMs, intervalMs})` |
 | `tests/lib/boot-log.mjs` | `bootLog(handle)`, `warningLines(log)`, `assertWarningSet(log, phrases)` |
 | `tests/lib/consumer-setup.mjs` | `createConsumerSetup({files, env})` |
@@ -78,7 +79,9 @@ const image = targetOrSkip(t, 'nginx');
 if (image === null) return;
 ```
 
-`exec` always calls `docker exec` with `-i`. `stateOf(handle)` returns `{ status, exitCode }` of the container, read with `docker inspect`; `exitCode` is `null` while the container runs. The fatal-exit contract of area 3.1 uses it to observe that the container stopped and with which code. The two output streams stay separate everywhere; no helper merges them. `startDetached` spawns the container attached in the background and keeps the two pipes open; `bootLog` returns what the pipes collected. `docker logs` merges the streams, so no helper uses it for `bootLog`. `assertWarningSet` matches stable literal phrases, not complete lines.
+`exec` always calls `docker exec` with `-i`. `stateOf(handle)` returns `{ status, exitCode }` of the container, read with `docker inspect`; `exitCode` is `null` while the container runs. `stop(handle, {timeoutSeconds})` is a graceful `docker stop`; it returns `{ exitCode }`, and the container stays until `remove`. The `dns?` field of a spec names the nameservers of the container (`--dns`). `buildUnitImage(build, {label, base})` builds the throwaway image from `base`; the runner passes the reference of `--image` through it, so the throwaway image matches the target under test. The fatal-exit contract of area 3.1 uses `stateOf` to observe that the container stopped and with which code. The two output streams stay separate everywhere; no helper merges them. `startDetached` spawns the container attached in the background and keeps the two pipes open; `bootLog` returns what the pipes collected. `docker logs` merges the streams, so no helper uses it for `bootLog`. `assertWarningSet` matches stable literal phrases, not complete lines.
+
+`tests/lib/boot.mjs` carries the readiness poll: `waitUntilReady(container, {http})`, `envOf(container, name)`, and `renderedNginxConfig(container)`. Every contract imports these functions. A contract does not carry its own copy of the readiness poll. Reason: 51 copies of one poll invite 51 variants of the next harness defect.
 
 ## The contract anatomy as an interface
 

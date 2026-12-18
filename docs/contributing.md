@@ -69,7 +69,7 @@ COPY --chown=www-data:www-data --chmod=u=rwX,go=rX --from=image-common src /var/
 COPY --chown=www-data:www-data --chmod=u=rwX,go=rX container /container
 ```
 
--   `image-common` points at `src/<image>/_common` (`src/<image>/<type>/_common` for typed images) — the exact counterpart of the `common` context, which points at `src/_common`. The release pipeline and `tests/lib/build-image.sh` pass it automatically whenever that directory exists, and never for image types without one (docker refuses a named context whose directory is missing).
+-   `image-common` points at `src/<image>/_common` (`src/<image>/<type>/_common` for typed images) — the exact counterpart of the `common` context, which points at `src/_common`. The release pipeline passes it automatically whenever that directory exists, and never for image types without one (docker refuses a named context whose directory is missing).
 -   The overlay **adds and replaces files, it never removes one**: a version that must not ship a shared file deletes it with an explicit `RUN rm` below the `COPY` lines.
 -   A Dockerfile lists a `COPY` line only for the trees its version directory actually has (`container/`, `src/`): `COPY` fails on a tree that does not exist, so a leftover line cannot ship a silently empty overlay.
 -   A new version directory starts as a copy of the previous version's `Dockerfile` alone. Add a file under `<version>/container/...` or `<version>/src/...` — at the same relative path as the shared file it replaces — only where the version really differs, together with the `COPY` line for that tree.
@@ -292,7 +292,7 @@ Rules for files in `legacy.d`:
 - **Function names start with `legacy_`** and are referenced nowhere outside the layer's file and its call sites.
 - **When a layer expires** (the date in its compat-notice): delete the file, delete the call site(s), and note the removal in the migration guide.
 
-A layer can also be the boot half of a mechanism that starts at build time — see the note below the table. What all layers share: they are dated, they are documented in the guide of the same name, and they are covered by a scenario's `legacy-layer=` tag (checked by the unit tier's mapping check).
+A layer can also be the boot half of a mechanism that starts at build time — see the note below the table. What all layers share: they are dated, they are documented in the guide of the same name.
 
 Current layers:
 
@@ -694,34 +694,15 @@ Use `--build-context` to share common files without bloating individual contexts
 docker build --build-context common=../../_common -t my-image .
 
 # Image types with a shared layer additionally get it as a second context
-# (the release tooling and the test suite pass it automatically):
+# (the release tooling passes it automatically):
 docker build --build-context common=../../_common --build-context image-common=../_common -t my-image .
 ```
 
-## Test Suite (tests/)
+## Testing
 
-The repository ships a three-tier test suite under top-level `tests/` — unit, golden and integration, bash and [bats-core](https://github.com/bats-core/bats-core) end to end, no heavier framework. It runs on any machine with Docker and in CI as a pull-request guard. The suite never modifies image sources to make things testable: everything it observes is reachable through env vars, mounts and `docker run`.
+The test suite is being rebuilt from scratch; the previous suite has been removed and nothing replaces it yet. This section will be rewritten together with the new suite.
 
-> **Full documentation:** how the suite works — the capture pipeline, the scenario key reference, the golden policy, the unit and integration mechanics, CI wiring — is documented once in [The test suite](./test.md). This section stays a summary.
-
-```bash
-tests/run.sh unit            # Tier 1: bats INSIDE each image (one throwaway
-                             # container per image; sources the real util.d/
-                             # and legacy.d/ files; also runs the legacy-layer
-                             # mapping check)
-tests/run.sh golden          # Tier 2: re-capture every scenario and diff
-                             # against the recorded goldens (--update re-records,
-                             # only AFTER reviewing a diff)
-tests/run.sh integration     # Tier 3: scenarios' expect.bats on the host,
-                             # asserting live container behavior
-tests/run.sh all             # the three tiers in order
-```
-
-Useful flags (before the subcommand): `--only-image <name>`, `--image <name>=<ref>` (use a pre-built tag while iterating), `--label <name>`, `--no-cache` (full rebuild without layer reuse). Test images always live under `nl-test/*` — never `neunerlei/*`: a local `neunerlei/nginx` tag would shadow the registry image for every other project on the machine.
-
-CI: one thin `tests-<image>.yml` caller per image triggers the reusable `tests-engine.yml` on pull requests only. Adding one for a new image: copy a caller, adjust its `with:` block, and add the image to `SUITE_IMAGES` in `tests/run.sh` and the source-image table in `tests/lib/build-image.sh`. The legacy `src/php/` images are out of scope (deprecated, do not use `_common`) and have no test workflow.
-
-## Testing and Debugging
+## Debugging
 
 ### Debugging Templates
 

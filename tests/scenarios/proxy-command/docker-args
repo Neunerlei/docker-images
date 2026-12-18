@@ -1,5 +1,0 @@
-# Mount the deterministic backend read-only at the path the PROXY_APP_COMMAND
-# references. Read-only proves the backend only ever reads its own script (and
-# keeps the ownership.txt section free of it — /nl-backend is not a user-owned
-# directory, so no bind-mount ownership normalization is involved).
--v "${SCENARIO_DIR}/files/backend":/nl-backend:ro

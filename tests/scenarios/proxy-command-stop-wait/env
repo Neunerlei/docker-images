@@ -1,5 +1,0 @@
-# An explicit PROXY_APP_STOP_WAIT_SECS wins over the 10-second default and
-# lands in the rendered program's stopwaitsecs (see scenario.conf).
-PROXY_APP_COMMAND=python3 /nl-backend/server.py 8081
-PROXY_APP_PORT=8081
-PROXY_APP_STOP_WAIT_SECS=75

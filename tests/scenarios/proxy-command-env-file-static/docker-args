@@ -1,6 +1,0 @@
-# Mount the whole custom directory read-only — the env file inside
-# files/custom/env/ is picked up by the custom-env pass (the same pattern
-# the env-file-* scenarios use). No backend is mounted on purpose: a static
-# boot never starts it, and the missing file is part of the proof that the
-# command has no effect here.
--v "${SCENARIO_DIR}/files/custom":/container/custom:ro

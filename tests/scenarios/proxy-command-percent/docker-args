@@ -1,3 +1,0 @@
-# Same mount as the proxy-command scenario: the deterministic backend the
-# command references (supervisor starts it as www-data via gosu).
--v "${SCENARIO_DIR}/files/backend":/nl-backend:ro

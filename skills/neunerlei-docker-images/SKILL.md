@@ -275,7 +275,7 @@ Changes that should normally not affect a project that is not doing something re
 The skill documents how to *use* the images. Repo-internal information stays out of the skill and lives in the human-facing docs:
 
 - Architecture and extension guides — the layered model (`src/_common/v1/`, the per-image-type `_common`, version layers), installer/template registries, Dockerfile patterns, the automated build engine, adding a new base image: `docs/contributing.md`.
-- The three-tier test suite (unit, golden, integration) — tiers, flags (`--only-image`, `--image <name>=<ref>`, `--label`, `--no-cache`), scenario anatomy, CI wiring: `docs/test.md`.
+- Testing — the test suite is being rebuilt; testing information lives in the Testing section of `docs/contributing.md`.
 
 Image behavior is mirrored between this skill and `docs/common.md` + `docs/<image>.md`; when image behavior changes, update both. Behavior changes across releases are listed under [Migration notes](#migration-notes-behavior-changes) and [Breaking changes](#breaking-changes) above.
 

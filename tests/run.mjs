@@ -51,6 +51,14 @@ async function main() {
     return setupError(error.message);
   }
 
+  // The suite label of this run: NL_TEST_LABEL, or "local" — validated with
+  // the same rule as builds.mjs, right after the arguments are parsed (a
+  // broken environment is a setup error with exit code 2).
+  const label = process.env.NL_TEST_LABEL || 'local';
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(label)) {
+    return setupError(`invalid suite label: ${JSON.stringify(label)} (NL_TEST_LABEL must match [A-Za-z0-9][A-Za-z0-9_.-]*)`);
+  }
+
   const selection = selectionOf(options);
   for (const build of options.images.keys()) {
     if (!selection.includes(build)) {
@@ -59,6 +67,12 @@ async function main() {
   }
   if (options.sourceImage !== null && selection.length !== 1) {
     return setupError('--source-image requires exactly one selected build (use --build <name> once)');
+  }
+
+  // Environment checks — also in --list mode: the runner needs Node.js 22+.
+  const nodeMajor = Number.parseInt(process.versions.node.split('.')[0], 10);
+  if (!Number.isInteger(nodeMajor) || nodeMajor < 22) {
+    return setupError(`Node.js 22 or newer is required, running ${process.versions.node}`);
   }
 
   if (options.list) {
@@ -70,12 +84,14 @@ async function main() {
     }
   }
 
-  // Environment checks.
-  const nodeMajor = Number.parseInt(process.versions.node.split('.')[0], 10);
-  if (!Number.isInteger(nodeMajor) || nodeMajor < 22) {
-    return setupError(`Node.js 22 or newer is required, running ${process.versions.node}`);
+  // A missing docker CLI or an unreachable daemon is a broken environment, not
+  // a crash: setup error with exit code 2.
+  let dockerCheck;
+  try {
+    dockerCheck = await runCapture('docker', ['version', '--format', '{{.Server.Version}}']);
+  } catch (error) {
+    return setupError(`the docker CLI is not available: ${error?.message ?? error}`);
   }
-  const dockerCheck = await runCapture('docker', ['version', '--format', '{{.Server.Version}}']);
   if (dockerCheck.exitCode !== 0) {
     return setupError(`the docker CLI or daemon is not available:\n${(dockerCheck.stderr || dockerCheck.stdout).trim()}`);
   }
@@ -91,7 +107,6 @@ async function main() {
   const selected = selectFiles(files, headers, options, selection);
   if (selected.length === 0) return setupError('the selection matches no contract file');
 
-  const label = process.env.NL_TEST_LABEL || 'local';
   const runDir = fs.mkdtempSync(path.join(os.tmpdir(), `nl-test-run-${label}-`));
   const registryByFile = new Map(selected.map((file, index) => [file, path.join(runDir, `registry-${index}.jsonl`)]));
   const timings = { buildMs: 0, testMs: 0 };
@@ -150,16 +165,32 @@ async function main() {
     const results = [];
     const testStart = Date.now();
     let nextIndex = 0;
-    await pool(options.parallel, () => {
-      if (nextIndex >= selected.length) return undefined;
-      const file = selected[nextIndex++];
-      return (async () => {
-        const result = await runContractFile(file, { ...childEnv, NL_TEST_REGISTRY: registryByFile.get(file) });
-        await cleanupAfterFile(result, { keep: options.keep && result.failed });
-        results.push(result);
-        reportResult(result);
-      })();
-    });
+    const fileIdByFile = new Map(selected.map((file, index) => [file, index]));
+    try {
+      await pool(options.parallel, () => {
+        if (nextIndex >= selected.length) return undefined;
+        const file = selected[nextIndex++];
+        return (async () => {
+          // NL_TEST_FILE_ID namespaces the container names per contract file,
+          // so two files that use the same slug cannot collide under
+          // --parallel greater than 1 (containers.mjs builds
+          // nl-test-<label>-f<file id>-<slug>-<n> from it).
+          const result = await runContractFile(file, {
+            ...childEnv,
+            NL_TEST_REGISTRY: registryByFile.get(file),
+            NL_TEST_FILE_ID: String(fileIdByFile.get(file)),
+          });
+          await cleanupAfterFile(result, { keep: options.keep && result.failed });
+          results.push(result);
+          reportResult(result);
+        })();
+      });
+    } catch (error) {
+      // An error thrown from the run pool (a missing node binary, a docker CLI
+      // that vanished mid-run) is a broken environment, not a crash: setup
+      // error with exit code 2.
+      return setupError(`the run could not start: ${error?.message ?? error}`);
+    }
     timings.testMs = Date.now() - testStart;
 
     // --keep spares the containers of failed contracts; they stay named in the
@@ -295,6 +326,11 @@ function parseContractHeader(file) {
   if (!buildsMatch) throw new Error('the first line must be "// Builds: <build>[, <build>...]"');
   header.builds = buildsMatch[1].split(',').map((name) => name.trim()).filter((name) => name !== '');
   if (header.builds.length === 0) throw new Error('the // Builds: line names no build');
+  // Every named build must exist: a header naming an unknown build would make
+  // the contract silently never run (the selection could never match it). The
+  // thrown error makes the header unreadable — a setup error with exit code 2
+  // that names the file, the unknown build and the known builds.
+  for (const name of header.builds) resolveBuild(name);
 
   let index = 1;
   while (index < lines.length) {
@@ -365,6 +401,7 @@ async function runContractFile(file, env) {
     noTapMessage: null,
     failed: false,
     keptContainers: [],
+    keptVolumes: [],
     diagnostics: [],
     registryFile: env.NL_TEST_REGISTRY,
   };
@@ -524,7 +561,10 @@ async function cleanupAfterFile(result, { keep }) {
   for (const entry of entries) {
     if (entry.kind === 'container' || entry.kind === 'volume') {
       if (keep) {
-        result.keptContainers.push(entry.name);
+        // --keep spares both, but they are named separately in the failure
+        // output: kept containers and kept volumes.
+        if (entry.kind === 'container') result.keptContainers.push(entry.name);
+        else result.keptVolumes.push(entry.name);
         continue;
       }
       const args = entry.kind === 'container' ? ['rm', '-f', entry.name] : ['volume', 'rm', entry.name];
@@ -603,6 +643,7 @@ function exitCodeOf(results, options, timings) {
 
   if (failures.length > 0) {
     console.log(`\n─── Failures (${failures.length}) ───────────────────────────────`);
+    const diagnosticsShown = new Set();
     for (const { result, testName, message } of failures) {
       const build = rerunBuild(result, options);
       const only = testName ?? result.header.tests[0];
@@ -610,11 +651,21 @@ function exitCodeOf(results, options, timings) {
       console.log(`contract: ${displayPath(result.file)}`);
       if (testName !== null) console.log(`test:     ${testName}`);
       console.log(message);
+      // Diagnostics of a failed contract file surface here, once per file.
+      // For an import crash they are already part of the message above.
+      if (!result.importCrash && !diagnosticsShown.has(result.file) && result.diagnostics.length > 0) {
+        diagnosticsShown.add(result.file);
+        console.log('diagnostics:');
+        for (const line of result.diagnostics) console.log(`  ${line}`);
+      }
       console.log('');
       console.log('re-run:');
       console.log(`    node tests/run.mjs --build ${build} --only ${shellQuote(only)} --keep`);
       if (result.keptContainers.length > 0) {
         console.log(`kept containers: ${result.keptContainers.join(', ')}`);
+      }
+      if (result.keptVolumes.length > 0) {
+        console.log(`kept volumes: ${result.keptVolumes.join(', ')}`);
       }
     }
   }

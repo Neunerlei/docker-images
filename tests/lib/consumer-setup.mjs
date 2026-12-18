@@ -49,6 +49,8 @@ export function createConsumerSetup({ files = {}, env = {} } = {}) {
   register({ kind: 'dir', path: dir });
 
   const entries = [];
+  const pathsByTarget = new Map();
+  let index = 0;
   for (const [key, content] of Object.entries(files)) {
     if (typeof content !== 'string') {
       throw new TypeError(`createConsumerSetup: file content for ${JSON.stringify(key)} must be a string`);
@@ -58,10 +60,17 @@ export function createConsumerSetup({ files = {}, env = {} } = {}) {
     }
     const target = key.startsWith('/') ? key.slice(1) : `container/custom/${key}`;
     assertSafeTarPath(target, key);
-    // Flatten the container path into one file name inside the temporary
-    // directory; the container path is carried by the tar entry, not by the
-    // temporary layout.
-    const source = path.join(dir, target.replaceAll('/', '__'));
+    if (pathsByTarget.has(target)) {
+      throw new TypeError(
+        `createConsumerSetup: file keys ${JSON.stringify(pathsByTarget.get(target))} and ${JSON.stringify(key)} both map to the container path ${JSON.stringify(`/${target}`)}`,
+      );
+    }
+    pathsByTarget.set(target, key);
+    // Temporary file names are indexed (file-<n>), not derived from the key:
+    // two keys like "x/a" and "x__a" would otherwise flatten to the same
+    // temporary file name. The container path travels in the tar entry.
+    const source = path.join(dir, `file-${index}`);
+    index += 1;
     fs.writeFileSync(source, content, { encoding: 'utf8', mode: 0o644 });
     entries.push({ source, target });
   }

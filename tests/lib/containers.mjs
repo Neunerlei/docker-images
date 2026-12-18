@@ -199,7 +199,15 @@ function createArgs(spec) {
 function nextContainerName(slug, label) {
   const next = (slugCounters.get(slug) ?? 0) + 1;
   slugCounters.set(slug, next);
-  return `nl-test-${label}-${slug}-${next}`;
+  // The file id namespaces the names per contract file (NL_TEST_FILE_ID, set
+  // by the runner to the file's index): two contract files that use the same
+  // slug cannot collide under --parallel greater than 1. A file run directly
+  // with node --test has no file id and uses f0.
+  const fileId = process.env.NL_TEST_FILE_ID ?? '0';
+  if (!/^\d+$/.test(fileId)) {
+    throw new Error(`invalid NL_TEST_FILE_ID: ${JSON.stringify(fileId)} (expected a non-negative integer)`);
+  }
+  return `nl-test-${label}-f${fileId}-${slug}-${next}`;
 }
 
 function containerNameOf(handle) {

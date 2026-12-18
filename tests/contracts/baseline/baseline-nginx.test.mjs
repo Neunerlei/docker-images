@@ -4,6 +4,7 @@
 // Spec: docs/common.md › "The www-data Home Directory"
 // Spec: docs/nginx.md › "Quick Start"
 // Spec: docs/nginx.md › "Static Mode In-Depth"
+// Spec: docs/nginx.md › "Default index.html"
 // Tests: a default boot reaches supervisor readiness and answers HTTP
 // Tests: the www-data home directory exists on a default boot
 // Tests: the warning set of a default boot is empty
@@ -51,18 +52,34 @@ const BOOT_INTERVAL_MS = 1000;
 
 /** Readiness: every supervisord program RUNNING and the HTTP probe answering. */
 async function waitUntilReady(c) {
+  let lastStatus = null;
   await pollUntil(async () => {
     const status = await exec(c, ['supervisorctl', 'status']);
-    if (status.exitCode !== 0) {
-      // Fail at once with a named reason when the container died during boot:
+    if (/is not running/i.test(status.stderr)) {
+      // Fail at once with a named reason when the container died during boot;
+      // the last supervisord status table rides along in the message.
       // retryable === false makes pollUntil rethrow instead of retrying until
       // the deadline.
-      if (/is not running/i.test(status.stderr)) {
-        throw Object.assign(new Error(`the container ${c.name} stopped during boot: ${status.stderr.trim()}`), { retryable: false });
-      }
-      return false;
+      const stopped = `the container ${c.name} stopped during boot: ${status.stderr.trim()}`;
+      throw Object.assign(
+        new Error(lastStatus === null ? stopped : `${stopped}\nlast supervisord status table:\n${lastStatus}`),
+        { retryable: false },
+      );
     }
-    if (!everyProgramRunning(status.stdout)) return false;
+    const table = programs(status.stdout);
+    if (table.length === 0) return false; // supervisord is not answering yet; keep polling
+    if (!table.every((line) => /\bRUNNING\b/.test(line))) {
+      // Not every program is RUNNING: the whole status table rides in the
+      // message. pollUntil records the error and retries it, so the deadline
+      // error carries it. A program in a terminal state (FATAL, EXITED or
+      // STOPPED) never recovers, so that error is rethrown at once
+      // (retryable === false); STARTING, BACKOFF and UNKNOWN keep polling.
+      lastStatus = table.join('\n');
+      const error = new Error(`a supervisord program is not RUNNING on boot; supervisord status table:\n${lastStatus}`);
+      if (table.some((line) => /\b(FATAL|EXITED|STOPPED)\b/.test(line))) error.retryable = false;
+      throw error;
+    }
+    lastStatus = table.join('\n');
     const http = await httpProbe(c);
     return http.exitCode === 0 && /^\d{3}$/.test(http.stdout.trim());
   }, { deadlineMs: BOOT_DEADLINE_MS, intervalMs: BOOT_INTERVAL_MS });
@@ -73,13 +90,12 @@ function httpProbe(c) {
   return exec(c, ['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1/']);
 }
 
-function programs(statusOutput) {
-  return statusOutput.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+function httpBody(c) {
+  return exec(c, ['curl', '-s', 'http://127.0.0.1/']);
 }
 
-function everyProgramRunning(statusOutput) {
-  const lines = programs(statusOutput);
-  return lines.length > 0 && lines.every((line) => /\bRUNNING\b/.test(line));
+function programs(statusOutput) {
+  return statusOutput.split('\n').map((line) => line.trim()).filter((line) => line !== '');
 }
 
 test('a default boot reaches supervisor readiness and answers HTTP', async (t) => {
@@ -110,6 +126,14 @@ test('a default boot reaches supervisor readiness and answers HTTP', async (t) =
       [
         'docs/nginx.md › "Quick Start" / "Static Mode In-Depth": without PROXY_* variables the image is a static-mode web server serving NGINX_DOC_ROOT (/var/www/html/public) and answers HTTP with its documented default response (HTTP 200).',
         `expected "200", got "${http.stdout.trim()}" (curl exit code ${http.exitCode}${http.stderr.trim() === '' ? '' : `, stderr: ${http.stderr.trim()}`})`,
+      ].join(' '),
+    );
+    const body = await httpBody(c);
+    assert.ok(
+      body.stdout.includes('<title>NGINX</title>'),
+      [
+        'docs/nginx.md › "Default index.html": on a static-mode default boot the image serves its default index.html page.',
+        `expected the default page marker "<title>NGINX</title>" in the response body, got:\n${body.stdout.slice(0, 2000)}`,
       ].join(' '),
     );
   } finally {

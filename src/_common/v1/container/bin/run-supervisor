@@ -1,0 +1,87 @@
+#!/bin/bash
+# run-supervisor — starts supervisord and owns the container exit code.
+#
+# The Dockerfiles run this script as the container command:
+#   CMD ["tini", "-g", "--", "/container/bin/run-supervisor"]
+# tini is PID 1 (a default dependency, see installer.sh); the entrypoint
+# exec's the command above, so tini inherits the boot environment and spawns
+# this script. The indirection exists so the container can exit with a code
+# that says WHY it ended: after a fatal program failure the event listener
+# (bin/supervisor-crash-on-fatal) leaves a crash marker, and this script
+# turns it into exit code 70 — the code documented in docs/common.md,
+# "Supervisor and Fatal Failures". tini passes the exit code through, so it
+# becomes the container exit code the orchestrator's restart policy acts on.
+# A plain "docker stop" takes the same path minus the marker and exits with
+# supervisord's own (clean, 0) exit code, exactly as when supervisord was
+# PID 1 itself.
+
+# set -u only, deliberately without set -e: every failure below is handled
+# explicitly, and an aborted wait must never skip the exit-code decision.
+set -u
+
+# The documented exit code of a fatal-failure takedown (docs/common.md,
+# "Supervisor and Fatal Failures"). The only place the number is written.
+declare -r FATAL_EXIT_CODE=70
+
+# The crash marker, written by bin/supervisor-crash-on-fatal right before it
+# requests the shutdown — the path is a literal here and in that script, keep
+# the two in sync. It lives in /run like supervisord's own pidfile and
+# socket, so it stays writable even on read-only filesystems.
+declare -r CRASH_MARKER_PATH="/run/container-crashed-on-fatal"
+
+# A stale marker must never poison a healthy boot: docker restart (or a
+# restart policy) reuses the container's writable layer, so a marker left by
+# a previous fatal boot would still exist here and turn an unrelated later
+# "docker stop" into a fake exit 70. Nothing can have written one during
+# THIS boot — the fatal listener exits after its first event — so removing
+# it is safe.
+rm -f "${CRASH_MARKER_PATH}"
+
+declare supervisord_pid=''
+
+# "docker stop" and Ctrl-C (interactive run): forward the received signal to
+# supervisord, which stops its programs and exits. tini -g already signals
+# the whole child process group, but the direct forward keeps the stop
+# behaviour identical to the days when supervisord was PID 1 and received
+# the signal itself. The exit code never comes from here — it comes from the
+# wait loop below, so the trap only forwards.
+forward_stop_signal() {
+    if [[ -n "${supervisord_pid}" ]]; then
+        kill -"${1}" "${supervisord_pid}" 2>/dev/null || true
+    fi
+}
+trap 'forward_stop_signal TERM' TERM
+trap 'forward_stop_signal INT' INT
+
+# Start supervisord as a child, not with exec: this script must outlive it
+# to inspect the crash marker and decide the exit code.
+supervisord -c /etc/supervisor/supervisord.conf &
+supervisord_pid=$!
+
+# Wait for supervisord to exit — through a trapped signal, until the process
+# is really gone. A trapped signal interrupts "wait", which then reports
+# 128+<signal> (143 for TERM, 130 for INT) while supervisord is still alive
+# and unreaped; the loop keeps waiting in that case. It ends on the first
+# status that is neither: the "wait" that actually reaped the exited
+# process, whose status is the real one. supervisord itself cannot end with
+# 143/130 — it handles TERM and INT with a graceful shutdown (exit 0) — so
+# the two codes can only ever come from this script's own traps.
+declare exit_code=0
+while true; do
+    wait "${supervisord_pid}"
+    exit_code=$?
+    if (( exit_code != 143 && exit_code != 130 )); then
+        break
+    fi
+done
+
+# The takedown of a fatal program failure is a failure, visibly: the marker
+# says the shutdown below was the event listener's doing, so the container
+# exits with the documented code even though supervisord itself shut down
+# cleanly.
+if [[ -f "${CRASH_MARKER_PATH}" ]]; then
+    echo "[run-supervisor] Crash marker found: supervisord shut down after a fatal program failure — exiting with code ${FATAL_EXIT_CODE}." >&2
+    exit "${FATAL_EXIT_CODE}"
+fi
+
+exit "${exit_code}"

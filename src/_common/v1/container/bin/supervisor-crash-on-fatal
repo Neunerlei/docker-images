@@ -5,8 +5,9 @@
 # restart policy, Kubernetes, Swarm, ...) replaces it with a fresh one.
 #
 # Without this, a container whose worker crashed on boot keeps running with a
-# permanently dead process that nothing notices: PID 1 (supervisord) stays
-# happily alive while the actual work never happens. Crashing the container
+# permanently dead process that nothing notices: the supervisor tree
+# (tini -> run-supervisor -> supervisord) stays happily alive while the actual
+# work never happens. Crashing the container
 # turns that silent failure into a visible, self-healing restart.
 #
 # This listener is subscribed to PROCESS_STATE_FATAL only (see the
@@ -43,9 +44,24 @@ while true; do
 
     echo "[supervisor-crash-on-fatal] A supervised process entered FATAL state (${payload}). Shutting the container down so it is restarted clean." >&2
 
+    # Mark the takedown BEFORE the shutdown is requested: run-supervisor (the
+    # script tini runs) reads this marker once supervisord has exited and
+    # turns the container exit code into the documented fatal-failure code.
+    # Without it, the clean shutdown below would be indistinguishable from a
+    # plain "docker stop". The path is a literal here and in
+    # bin/run-supervisor — keep the two in sync.
+    if ! touch /run/container-crashed-on-fatal; then
+        echo "[supervisor-crash-on-fatal] Warning: could not write the crash marker /run/container-crashed-on-fatal — the container will exit with supervisord's own code instead of the fatal-failure code 70." >&2
+    fi
+
     # Graceful shutdown: supervisord stops the remaining programs and then
-    # exits. Because supervisord is PID 1, that terminates the container.
-    # Fall back to signalling PID 1 directly if supervisorctl is unavailable.
+    # exits. Supervisord is no longer PID 1 (tini is, with run-supervisor in
+    # between): run-supervisor sees the crash marker written above and exits
+    # with code 70, which tini passes on as the container exit code. Fall
+    # back to signalling PID 1 directly if supervisorctl is unavailable —
+    # that is tini now, which forwards the signal to the child's process
+    # group, so run-supervisor and supervisord both receive it and the
+    # shutdown still happens.
     if ! supervisorctl -c /etc/supervisor/supervisord.conf shutdown >&2 2>&1; then
         kill -TERM 1
     fi

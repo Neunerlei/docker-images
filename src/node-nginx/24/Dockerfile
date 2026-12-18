@@ -62,4 +62,10 @@ EXPOSE 80
 USER root
 
 ENTRYPOINT ["/container/entrypoint/entrypoint.sh"]
-CMD ["supervisord", "-c", "/etc/supervisor/supervisord.conf"]
+
+# tini (a default dependency, installed by the installer) becomes PID 1: it
+# reaps orphaned processes and forwards the stop signals to supervisord.
+# run-supervisor starts supervisord and owns the container exit code — 70
+# after a fatal program failure (see docs/common.md, "Supervisor and Fatal
+# Failures").
+CMD ["tini", "-g", "--", "/container/bin/run-supervisor"]

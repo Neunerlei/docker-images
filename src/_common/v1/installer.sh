@@ -19,7 +19,10 @@ set -e
 #   1. Parses all flags (both built-in defaults and caller-provided overrides)
 #   2. Generates a template manifest for the entrypoint's runtime templating
 #   3. Copies the common container scaffolding into /container/
-#   4. Installs system packages via apt
+#   4. Installs system packages via apt — including tini, which is PID 1 of
+#      every image: the Dockerfiles run "tini -g -- run-supervisor" as the
+#      container command, so run-supervisor (container/bin/run-supervisor)
+#      owns the container exit code — 70 after a fatal program failure
 #   5. Executes post-dependency commands (--exec-after-dependencies)
 #   6. Generates executable wrappers (--env-wrap, --www-data-wrap)
 #
@@ -32,7 +35,7 @@ set -e
 #     Registers a system package to be installed via apt. Duplicates are
 #     silently ignored. The installer ships with a set of default packages
 #     (bash, nginx, curl, ca-certificates, openssl, openssh-client, git, less,
-#     nano, supervisor, gosu, zip, unzip, 7zip) that are always installed
+#     nano, supervisor, tini, gosu, zip, unzip, 7zip) that are always installed
 #     unless explicitly removed.
 #
 #     Packages are installed WITHOUT their recommended packages
@@ -269,6 +272,12 @@ declare -a default_flags=(
     "--add-dependency" "patch"
     "--add-dependency" "nano"
     "--add-dependency" "supervisor"
+    # PID 1 of every image: the Dockerfiles run "tini -g --
+    # /container/bin/run-supervisor" as the container command, so tini reaps
+    # orphaned processes and forwards stop signals to supervisord, and
+    # run-supervisor owns the container exit code (70 after a fatal program
+    # failure). Debian package, ~30 KB.
+    "--add-dependency" "tini"
     "--add-dependency" "gosu"
     "--add-dependency" "zip"
     "--add-dependency" "unzip"

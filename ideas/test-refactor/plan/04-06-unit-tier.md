@@ -48,6 +48,8 @@ Files that only make sense mid-boot (steps, orchestrators) get no unit test; the
 
 D15 applies unchanged: a known-intermittent unit test is skipped with a reason and a date, and the summary lists it. A unit test should not be intermittent — if one is, the subject is probably stateful, and the test is wrong.
 
+A bats file whose subject file does not exist in the image skips itself in `setup()` with the reason `subject not in image: <path>`. This skip is a normal skip; the summary lists it. bats prints TAP with a lowercase `# skip` directive; the runner's TAP parser accepts the lowercase and the uppercase form.
+
 ## The wrapper-bash constraint
 
 The bash of the image under test is the wrapper the installer installs. The wrapper sources `/container/work/container-vars.sh` only when that file exists. Bats runs before any boot, so the file does not exist and the wrapper is a pass-through. This is a constraint, not a mechanism: unit tests must not create `container-vars.sh`.

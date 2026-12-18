@@ -43,21 +43,23 @@ The suite controls every input that reaches the images. The rules:
 
 1. A consumer setup is declared in code: an object with environment variables, files, and the command. Nothing is read from the machine.
 2. A helper writes the declared files into a temporary directory. The directory lives outside the repository checkout.
-3. The files enter the container as a copy — a tar stream or `docker cp`. Never as a bind mount from the checkout.
+3. The files enter the container as a copy — a tar stream or `docker cp`. Never as a bind mount from the checkout. The only bind mounts are directories the suite created under its temporary directory.
 4. A dead upstream is `127.0.0.1` with a closed port, never a hostname. DNS timing is not an input.
 5. The container helpers start every container with `--network none` unless the spec names a `network`. Proxy contracts that need a sibling container use a dedicated `nl-test-net-<label>` network.
 6. HTTP probes run inside the container with `docker exec`, against `localhost`.
 7. The suite has no normalizer and no output scrubbing. If a captured value would need scrubbing, the capture is wrong.
 
-The exception to rule 5 is the legacy-mount migration contract: it mounts a suite-created Docker volume at a legacy path. The volume belongs to the suite namespace and carries no checkout content.
+The legacy-mount migration contract bind-mounts a directory the suite created under its temporary directory at a legacy path. The reason: the legacy mount guard of the image detects a mount whose source is a host path. A named volume depends on the device name of the storage of the machine, so the suite does not use one for this contract.
 
 ## Consumer setups
 
 Two forms exist. Both are declared in code and created by helpers.
 
-**Run form** — `createConsumerSetup({files, env})`. It writes `files` into a fresh temporary directory and returns the setup: the temporary directory with the files, and the environment. A key of `files` that starts with `/` is an absolute path in the container. Any other key is relative to `/container/custom`. `startDetached` and `runAttached` accept a `custom` field; its value is the return value of `createConsumerSetup`. The helper copies all files into a created, not started, container with one tar stream through `docker cp - <container>:/`; the stream creates missing parent directories. Files copied into the container are owned by `root`, the default of the copy; a contract does not assert the ownership of copied-in files.
+**Run form** — `createConsumerSetup({files, env})`. It writes `files` into a fresh temporary directory and returns the setup: the temporary directory with the files, and the environment. A key of `files` that starts with `/` is an absolute path in the container. Any other key is relative to `/container/custom`. The helper rejects two keys that map to the same container path. `startDetached` and `runAttached` accept a `custom` field; its value is the return value of `createConsumerSetup`. The helper copies all files into a created, not started, container with one tar stream through `docker cp - <container>:/`; the stream creates missing parent directories. Files copied into the container are owned by `root`, the default of the copy; a contract does not assert the ownership of copied-in files.
 
-**Container helpers** — `startDetached({ image, name, cmd?, env?, custom?, network? })` starts a container and returns a handle. `cmd` is the container command as an argument array; without `cmd` the image command runs. `runAttached({ image, name, cmd, env?, custom?, network? })` runs a container to exit and returns the exit code and the two streams; `cmd` is required. The `env` field adds environment variables; the `network` field selects a Docker network.
+**Container helpers** — `startDetached({ image, name, cmd?, env?, custom?, network?, mounts? })` starts a container and returns a handle. `cmd` is the container command as an argument array; without `cmd` the image command runs. `runAttached({ image, name, cmd, env?, custom?, network?, mounts? })` runs a container to exit and returns the exit code and the two streams; `cmd` is required. The `env` field adds environment variables; the `network` field selects a Docker network.
+
+**Mounts** — the optional `mounts` field is an array of `{ type: 'bind', source, target, readOnly? }` or `{ type: 'volume', name, target, readOnly? }`. A bind source must be a directory the suite created under its temporary directory. The helper rejects a source inside the repository checkout. The reason: principle 5; a bind mount from the checkout leaks the host user id and umask, and lets a chown change the checkout. For a volume, the helper creates the volume when it does not exist, and registers it for cleanup. The volume carries the label `nl-test.suite=<label>` and the name `nl-test-vol-<file id>-<slug>-<n>`.
 
 **Image form** — `buildConsumerImage({base, dockerfile, slug, label})`. It builds a small consumer image from a Dockerfile string whose first stage is `FROM <image under test>`. It is for the contracts that must run build mode or ship override files. Those are the build-mode migration contract, the environment-pipeline migration contract, and the compiler migration contract. The image is tagged in the `nl-test-consumer/` namespace and never pushed.
 
@@ -81,7 +83,7 @@ S8 rules, restated as helper behaviour:
 
 1. Every wait is `pollUntil(tryFn, {deadlineMs, intervalMs})`. It retries `tryFn` until it resolves truthy or the deadline passes. An error thrown by `tryFn` is recorded and retried; the deadline error carries the last error. An error thrown by `tryFn` that carries the property `retryable: false` is rethrown immediately and is not retried. A contract uses it when its container stopped during boot, so the failure comes at once with the named reason.
 2. No fixed sleep exists anywhere in the suite.
-3. Boot readiness has one definition: `docker exec ... supervisorctl status` reports every program `RUNNING`, and the HTTP probe answers. The poll deadline is per contract, not global; the plan does not state the values. The implementing agent picks them in phase 1 and keeps them generous, because the daemon may be loaded.
+3. Boot readiness has one definition: `docker exec ... supervisorctl status` reports every program `RUNNING`, and the HTTP probe answers. When the status table has lines and not every program is `RUNNING`, the poll attempt throws an error. The error carries the whole status table, so the deadline error carries it. When at least one program is in a terminal state (`FATAL`, `EXITED`, `STOPPED`), that error has `retryable: false` and the contract fails at once. The poll continues for `STARTING`, `BACKOFF` and `UNKNOWN`. The poll deadline is per contract, not global; the plan does not state the values. The implementing agent picks them in phase 1 and keeps them generous, because the daemon may be loaded.
 4. No test asserts how long anything took. A deadline is a timeout, not an expectation.
 5. Abort contracts (`runAttached`) need no poll: the attached run returns when the container exits.
 

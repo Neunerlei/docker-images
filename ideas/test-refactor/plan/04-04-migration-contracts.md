@@ -14,7 +14,7 @@ Rules for every migration contract:
 | Aspect | Content |
 |---|---|
 | Guide | `docs/migration/2026-02-05-migrate-to-centralized-container-dir.md`; the stub `migrate-to-centralized-container-dir.md` maps to the same contract |
-| Consumer setup | A suite-created Docker volume mounted at a legacy path (`/etc/ssl/certs` is the case the guide names). The volume carries no checkout content. |
+| Consumer setup | A bind mount of a suite-created temporary directory at the legacy path `/etc/ssl/certs` (the case the guide names). The directory carries no checkout content. |
 | Must keep working | The boot aborts with exit code `1` and migration instructions. It must never silently ignore the mount. |
 | Promised abort | `❌ [ERROR] Detected legacy mount paths. These are no longer supported.` and `Migration guide: https://github.com/Neunerlei/docker-images/blob/main/docs/migration/2026-02-05-migrate-to-centralized-container-dir.md` |
 | Contract file | `tests/contracts/migrations/2026-02-05-migrate-to-centralized-container-dir.test.mjs` |

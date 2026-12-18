@@ -53,7 +53,8 @@ Every task writes one contract file per [`04-04-migration-contracts.md`](04-04-m
 
 | # | Task | Dependencies | Notes |
 |---|---|---|---|
-| 2a.1 | Write `2026-02-05-migrate-to-centralized-container-dir.test.mjs` | 1.1.7, 1.2.1 | Suite-created volume at a legacy path; abort phrases of 04-04 |
+| 2a.0 | Implement the `mounts` field in `tests/lib/containers.mjs`: bind mounts of suite-created directories, volumes with the suite label, the rejection of checkout sources | 1.1.4 | The signatures of [`01-01-contracts-and-stability.md`](01-01-contracts-and-stability.md) |
+| 2a.1 | Write `2026-02-05-migrate-to-centralized-container-dir.test.mjs` | 2a.0, 1.1.7, 1.2.1 | Bind mount of a suite-created directory at a legacy path; abort phrases of 04-04 |
 | 2a.2 | Write `2026-11-12-build-mode-marker-and-variables.test.mjs` | 1.1.3, 1.2.2 | Three consumer-image variants; refuse-to-boot, `--allow-boot`, legacy warning |
 | 2a.3 | Write `2026-11-12-exact-command-arguments.test.mjs` | 1.1.4, 1.2.1 | Attached runs; argv boundaries; fallback warning |
 | 2a.4 | Write `2026-11-12-www-data-home-directory.test.mjs` | 1.1.7, 1.2.1 | Dotfile copy-in at `/var/www`; bridge warning; reset exemption |

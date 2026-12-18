@@ -14,13 +14,13 @@ The suite has one entry point: `node tests/run.mjs`. The runner starts from the 
 | `node tests/run.mjs --only <pattern>` | Runs only contracts whose file name or test name matches the pattern. |
 | `node tests/run.mjs --source-image <ref>` | Overrides the base image of the run. Requires exactly one selected build. |
 | `node tests/run.mjs --image <build>=<ref>` | Uses the given reference as the image under test for that build and does not build that build. Repeatable. Each given build must be selected. |
-| `node tests/run.mjs --keep` | Keeps the containers of failed contracts for inspection. |
+| `node tests/run.mjs --keep` | Keeps the containers of failed contracts for inspection. The failure output names kept containers and kept volumes separately. |
 | `node tests/run.mjs --list` | Prints every contract file, its builds, and its test names. Runs nothing. |
 | `node tests/run.mjs --parallel <n>` | Runs up to `n` contracts at the same time. Default `1`. |
 
 The runner builds every selected image under test before it runs anything. `--build <name>` only restricts the selection; it is repeatable. When the run selects a unit tier, the runner also builds the throwaway image. The reason: a test against a stale image is a false pass. BuildKit's layer cache makes an unchanged rebuild cheap.
 
-`tests/run.mjs` starts one `node --test --test-reporter=tap` child process per selected contract file, parses the TAP output, and owns the summary and the exit codes. The summary lists every failure with the contract, the test name, the assertion message, and the re-run command, and every skip with its reason. Exit code `1`: any failed unit test or contract, including a contract file that fails at import. Exit code `2`: an invalid option, a failed build, a missing image with `--no-build`, an unreadable header, or a selection that matches no contract or no unit file. `--parallel <n>` is the number of contract files that run at the same time.
+`tests/run.mjs` starts one `node --test --test-reporter=tap` child process per selected contract file, parses the TAP output, and owns the summary and the exit codes. The summary lists every failure with the contract, the test name, the assertion message, and the re-run command, and every skip with its reason. Exit code `1`: any failed unit test or contract, including a contract file that fails at import. Exit code `2`: an invalid option, a failed build, a missing image with `--no-build`, or an unreadable header. Exit code `2` also: a contract header that names an unknown build, and a selection that matches no contract or no unit file. `--parallel <n>` is the number of contract files that run at the same time.
 
 Exit codes are part of the promise:
 
@@ -29,6 +29,8 @@ Exit codes are part of the promise:
 | `0` | Every selected unit test and contract passed. Skips do not fail the run. |
 | `1` | At least one selected unit test or contract failed. |
 | `2` | Setup error. A build failed, an image is missing, or an option is invalid. |
+
+A missing docker CLI, an unreachable docker daemon, an invalid `NL_TEST_LABEL`, and an error thrown by the run pool are setup errors. They exit with code `2`.
 
 ## The directory and naming surface
 
@@ -42,16 +44,16 @@ The layout of [`04-01-suite-layout.md`](04-01-suite-layout.md) is stable. The na
 
 ## The label and tag namespace
 
-All Docker resources the suite creates carry the label `nl-test.suite=<label>` or a name that starts with `nl-test-`. The label is `local`, or the CI run id when `NL_TEST_LABEL` is set. The namespace is stable:
+All Docker resources the suite creates carry the label `nl-test.suite=<label>` or a name that starts with `nl-test-`. The label is `local`, or the CI run id when `NL_TEST_LABEL` is set. The runner gives every selected contract file its number through the environment variable `NL_TEST_FILE_ID`, so two contract files may use the same slug. Without the variable (a file run directly with `node --test`), the file id is `0`. The namespace is stable:
 
 | Kind | Pattern | Example |
 |---|---|---|
 | Image under test | `nl-test/<build>:<label>` | `nl-test/nginx:local` |
 | Unit image | `nl-test-unit/<build>:<label>` | `nl-test-unit/nginx:local` |
 | Consumer image | `nl-test-consumer/<slug>:<label>` | `nl-test-consumer/build-marker:local` |
-| Container | `nl-test-<label>-<slug>-<n>` | `nl-test-local-baseline-nginx-1` |
+| Container | `nl-test-<label>-f<file id>-<slug>-<n>` | `nl-test-local-f0-baseline-nginx-1` |
 | Network | `nl-test-net-<label>` | `nl-test-net-local` |
-| Volume | `nl-test-vol-<slug>-<n>` | `nl-test-vol-legacy-mount-1` |
+| Volume | `nl-test-vol-<file id>-<slug>-<n>` | `nl-test-vol-0-legacy-mount-1` |
 
 The suite never creates a tag that starts with `neunerlei/`. The suite never pushes.
 
@@ -63,7 +65,7 @@ Contracts import only from `tests/lib/`, `node:test`, and `node:assert/strict`. 
 |---|---|
 | `tests/lib/builds.mjs` | `BUILDS`, `resolveBuild(name)`, `resolveTarget(build)`, `targetOrSkip(t, build)`, `selectedBuilds()`, `BuildNotSelected` |
 | `tests/lib/image-build.mjs` | `buildImage(build, {label})`, `buildUnitImage(build, {label})`, `buildConsumerImage({base, dockerfile, slug, label})` |
-| `tests/lib/containers.mjs` | `startDetached(spec)`, `runAttached(spec)`, `exec(handle, cmd, options)`, `remove(handle)`, `removeLeftovers(label)` |
+| `tests/lib/containers.mjs` | `startDetached({image, name, cmd?, env?, custom?, network?, mounts?})`, `runAttached({image, name, cmd, env?, custom?, network?, mounts?})`, `exec(handle, cmd, options)`, `remove(handle)`, `removeLeftovers(label)` |
 | `tests/lib/wait.mjs` | `pollUntil(tryFn, {deadlineMs, intervalMs})` |
 | `tests/lib/boot-log.mjs` | `bootLog(handle)`, `warningLines(log)`, `assertWarningSet(log, phrases)` |
 | `tests/lib/consumer-setup.mjs` | `createConsumerSetup({files, env})` |

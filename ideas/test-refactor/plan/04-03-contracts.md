@@ -12,7 +12,9 @@ A contract is one test file that proves one documented behaviour. It treats the 
 
 The baseline contract asserts five things on a default boot. The image boots. Every supervisord program reports `RUNNING`. HTTP answers with the documented default response of the build. The www-data home exists. The warning set is empty.
 
-Each assertion maps to a documentation promise. The boot and the services map to `docs/common.md` › "The Smart Entrypoint" and "Supervisor and Fatal Failures". HTTP maps to the per-image quick start. The home maps to "The www-data Home Directory". The empty warning set maps to the absence of any promised warning on a default boot.
+The default-response assertion checks the HTTP status and one marker of the documented default page. For nginx, that is the `<title>NGINX</title>` of `docs/nginx.md` › "Default index.html". The four baselines do this in the same shape.
+
+Each assertion maps to a documentation promise. The boot and the services map to `docs/common.md` › "The Smart Entrypoint" and "Supervisor and Fatal Failures". HTTP maps to the per-image quick start; for nginx, also to `docs/nginx.md` › "Default index.html". The home maps to "The www-data Home Directory". The empty warning set maps to the absence of any promised warning on a default boot.
 
 The coverage ledger (`tests/contracts/migrations/coverage-ledger.test.mjs`) is a static test, not a behaviour contract. It reads `src/_common/v1/container/entrypoint/legacy.d/`, `docs/migration/`, and `docs/breaking-changes/`, and asserts that the registry maps every file to exactly one contract file and one test name. The rules:
 

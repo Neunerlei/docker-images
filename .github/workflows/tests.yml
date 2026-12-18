@@ -22,6 +22,11 @@ on:
       - '.github/workflows/tests.yml'
       - '.github/actions/**'
 
+# The workflow runs with read-only permissions: the suite never pushes and
+# needs no token beyond checking out the repository.
+permissions:
+  contents: read
+
 # One run per ref; a new run cancels the previous one. The suite writes
 # nothing shared, so cancellation is safe.
 concurrency:
@@ -39,6 +44,9 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    # The lint job pulls two images and runs four quick steps; ten minutes is
+    # generous.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -137,6 +145,9 @@ jobs:
     name: Test ${{ matrix.build }}
     needs: lint
     runs-on: ubuntu-latest
+    # The php-nginx build compiles its extensions when the layer cache misses
+    # (2m04s measured locally); thirty minutes bounds the whole job.
+    timeout-minutes: 30
     strategy:
       # The builds are independent; one failing build must not hide the
       # results of the others.

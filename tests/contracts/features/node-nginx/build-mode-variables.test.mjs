@@ -50,39 +50,11 @@ import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
 import { buildConsumerImage } from '../../../lib/image-build.mjs';
 import { startDetached, exec, remove } from '../../../lib/containers.mjs';
-import { pollUntil } from '../../../lib/wait.mjs';
+import { waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
-
-const BOOT_DEADLINE_MS = 120000;
-const BOOT_INTERVAL_MS = 1000;
 
 function suiteLabel() {
   return process.env.NL_TEST_LABEL || 'local';
-}
-
-/** Readiness: every supervisord program RUNNING and the HTTP probe answering. */
-async function waitUntilReady(c) {
-  let lastStatus = null;
-  await pollUntil(async () => {
-    const status = await exec(c, ['supervisorctl', 'status']);
-    if (/is not running/i.test(status.stderr)) {
-      const stopped = `the container ${c.name} stopped during boot: ${status.stderr.trim()}`;
-      throw Object.assign(
-        new Error(lastStatus === null ? stopped : `${stopped}\nlast supervisord status table:\n${lastStatus}`),
-        { retryable: false },
-      );
-    }
-    const table = status.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '');
-    if (table.length === 0) return false; // supervisord is not answering yet; keep polling
-    if (!table.every((line) => /\bRUNNING\b/.test(line))) {
-      lastStatus = table.join('\n');
-      const error = new Error(`a supervisord program is not RUNNING on boot; supervisord status table:\n${lastStatus}`);
-      if (table.some((line) => /\b(FATAL|EXITED|STOPPED)\b/.test(line))) error.retryable = false;
-      throw error;
-    }
-    const http = await exec(c, ['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1/']);
-    return http.exitCode === 0 && /^\d{3}$/.test(http.stdout.trim());
-  }, { deadlineMs: BOOT_DEADLINE_MS, intervalMs: BOOT_INTERVAL_MS });
 }
 
 /** Boots a consumer image and returns the handle. */

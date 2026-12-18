@@ -35,6 +35,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
 import { startDetached, runAttached, exec, remove, stateOf } from '../../../lib/containers.mjs';
+import { waitUntilReady } from '../../../lib/boot.mjs';
 import { pollUntil } from '../../../lib/wait.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
 
@@ -64,36 +65,6 @@ function programs(statusOutput) {
   return statusOutput.split('\n').map((line) => line.trim()).filter((line) => line !== '');
 }
 
-/**
- * Worker-mode readiness: the supervisord program of the worker is RUNNING.
- * There is no web server to probe in worker mode (04-05, area 3.7). The
- * terminal-state and stopped-container handling mirrors the baseline
- * contract's readiness poll.
- */
-async function waitUntilWorkerReady(c) {
-  let lastStatus = null;
-  await pollUntil(async () => {
-    const status = await exec(c, ['supervisorctl', 'status']);
-    if (/is not running/i.test(status.stderr)) {
-      const stopped = `the container ${c.name} stopped during boot: ${status.stderr.trim()}`;
-      throw Object.assign(
-        new Error(lastStatus === null ? stopped : `${stopped}\nlast supervisord status table:\n${lastStatus}`),
-        { retryable: false },
-      );
-    }
-    const table = programs(status.stdout);
-    if (table.length === 0) return false; // supervisord is not answering yet; keep polling
-    if (table.some((line) => /\b(FATAL|EXITED|STOPPED)\b/.test(line))) {
-      lastStatus = table.join('\n');
-      throw Object.assign(
-        new Error(`a supervisord program is in a terminal state on boot; supervisord status table:\n${lastStatus}`),
-        { retryable: false },
-      );
-    }
-    return table.some((line) => /app-worker/.test(line) && /\bRUNNING\b/.test(line));
-  }, { deadlineMs: BOOT_DEADLINE_MS, intervalMs: BOOT_INTERVAL_MS });
-}
-
 /** Reads the worker-written process id file; empty when it does not exist yet. */
 async function readWorkerPid(c) {
   const out = await exec(c, ['bash', '-c', 'cat /tmp/nl-worker-pid.txt 2>/dev/null || true']);
@@ -114,7 +85,7 @@ test('worker lifetime recycling replaces the worker process within one poll dead
     },
   });
   try {
-    await waitUntilWorkerReady(c);
+    await waitUntilReady(c, { http: false });
 
     // The first worker process id, read once the worker is up.
     await pollUntil(async () => (await readWorkerPid(c)) !== '', { deadlineMs: 30000, intervalMs: 500 });
@@ -153,7 +124,7 @@ test('worker lifetime recycling replaces the worker process within one poll dead
     );
     // The fresh worker is up again under Supervisor: poll, because the
     // restarted program sits in STARTING for its startsecs window.
-    await waitUntilWorkerReady(c);
+    await waitUntilReady(c, { http: false });
 
     // No documentation promise announces a warning for a recycling boot: the
     // recycle itself is "exit 0 in the Supervisor log" (an information line

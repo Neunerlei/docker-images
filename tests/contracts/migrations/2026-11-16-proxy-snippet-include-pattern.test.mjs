@@ -39,43 +39,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../lib/builds.mjs';
 import { createConsumerSetup } from '../../lib/consumer-setup.mjs';
-import { startDetached, runAttached, exec, remove } from '../../lib/containers.mjs';
-import { pollUntil } from '../../lib/wait.mjs';
+import { startDetached, runAttached, remove } from '../../lib/containers.mjs';
+import { renderedNginxConfig, waitUntilReady } from '../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../lib/boot-log.mjs';
-
-const BOOT_DEADLINE_MS = 120000;
-const BOOT_INTERVAL_MS = 1000;
-
-/** Readiness: every supervisord program RUNNING and the HTTP probe answering. */
-async function waitUntilReady(c) {
-  let lastStatus = null;
-  await pollUntil(async () => {
-    const status = await exec(c, ['supervisorctl', 'status']);
-    if (/is not running/i.test(status.stderr)) {
-      const stopped = `the container ${c.name} stopped during boot: ${status.stderr.trim()}`;
-      throw Object.assign(
-        new Error(lastStatus === null ? stopped : `${stopped}\nlast supervisord status table:\n${lastStatus}`),
-        { retryable: false },
-      );
-    }
-    const table = status.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '');
-    if (table.length === 0) return false; // supervisord is not answering yet; keep polling
-    if (!table.every((line) => /\bRUNNING\b/.test(line))) {
-      lastStatus = table.join('\n');
-      const error = new Error(`a supervisord program is not RUNNING on boot; supervisord status table:\n${lastStatus}`);
-      if (table.some((line) => /\b(FATAL|EXITED|STOPPED)\b/.test(line))) error.retryable = false;
-      throw error;
-    }
-    lastStatus = table.join('\n');
-    const http = await exec(c, ['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1/']);
-    return http.exitCode === 0 && /^\d{3}$/.test(http.stdout.trim());
-  }, { deadlineMs: BOOT_DEADLINE_MS, intervalMs: BOOT_INTERVAL_MS });
-}
-
-/** The full running nginx configuration, one string (nginx -T, merged output). */
-async function renderedNginxConfig(c) {
-  return exec(c, ['bash', '-c', 'nginx -T 2>&1']);
-}
 
 const GUIDE_URL = 'https://github.com/Neunerlei/docker-images/blob/main/docs/migration/2026-11-16-proxy-snippet-include-pattern.md';
 const RENDERED_SNIPPETS_DIR = '/etc/nginx/snippets/proxy.d';
@@ -121,36 +87,30 @@ test('a legacy-named proxy snippet is still included via the bridge with the doc
     // The snippet is still included: the bridge rendered it under the
     // documented name, and the rendered file is part of the running config.
     const config = await renderedNginxConfig(c);
-    assert.equal(
-      config.exitCode,
-      0,
-      'migration guide 2026-11-16-proxy-snippet-include-pattern.md: the rendered nginx configuration loads (nginx -T); expected exit code 0, got '
-        + config.exitCode,
-    );
     assert.ok(
-      config.stdout.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.legacy.api-cors.conf:`),
+      config.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.legacy.api-cors.conf:`),
       [
         'migration guide 2026-11-16-proxy-snippet-include-pattern.md: the legacy-named snippet is rendered as the bridge name api.legacy.api-cors.conf and included in the api location.',
-        `expected the "# configuration file ${RENDERED_SNIPPETS_DIR}/api.legacy.api-cors.conf:" header in the nginx -T dump, got:\n${config.stdout.slice(0, 2000)}`,
+        `expected the "# configuration file ${RENDERED_SNIPPETS_DIR}/api.legacy.api-cors.conf:" header in the nginx -T dump, got:\n${config.slice(0, 2000)}`,
       ].join(' '),
     );
     assert.ok(
-      config.stdout.includes('add_header X-Nl-Test-Cors "api-cors" always;'),
+      config.includes('add_header X-Nl-Test-Cors "api-cors" always;'),
       [
         'migration guide 2026-11-16-proxy-snippet-include-pattern.md: the bridged snippet lands in the location "exactly like before" — its directives are part of the running configuration.',
         'expected the snippet directive add_header X-Nl-Test-Cors "api-cors" always; in the nginx -T dump, got:\n'
-          + config.stdout.slice(0, 2000),
+          + config.slice(0, 2000),
       ].join(' '),
     );
     // The dotted and the exact form are included as well (docs/nginx.md ›
     // "Per-Service Snippets": the dotted form is the convention, the exact
     // form keeps working for backward compatibility).
     assert.ok(
-      config.stdout.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.cache.conf:`)
-        && config.stdout.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.conf:`),
+      config.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.cache.conf:`)
+        && config.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.conf:`),
       [
         'migration guide 2026-11-16-proxy-snippet-include-pattern.md: files named <key>.<name>.conf (api.cache.conf) or exactly <key>.conf (api.conf) are included as before.',
-        `expected the "# configuration file" headers of api.cache.conf and api.conf in the nginx -T dump, got:\n${config.stdout.slice(0, 2000)}`,
+        `expected the "# configuration file" headers of api.cache.conf and api.conf in the nginx -T dump, got:\n${config.slice(0, 2000)}`,
       ].join(' '),
     );
   } finally {
@@ -200,21 +160,15 @@ test('the prefix overlap is restored: another key\'s snippet lands in both locat
     );
 
     const config = await renderedNginxConfig(c);
-    assert.equal(
-      config.exitCode,
-      0,
-      'migration guide 2026-11-16-proxy-snippet-include-pattern.md: the rendered nginx configuration loads (nginx -T); expected exit code 0, got '
-        + config.exitCode,
-    );
     assert.ok(
-      config.stdout.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.legacy.api_v2.rewrite.conf:`)
-        && config.stdout.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api_v2.rewrite.conf:`),
+      config.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.legacy.api_v2.rewrite.conf:`)
+        && config.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api_v2.rewrite.conf:`),
       [
         'migration guide 2026-11-16-proxy-snippet-include-pattern.md: the overlap is restored during the transition — the file is bridged into the api location (api.legacy.api_v2.rewrite.conf) and included by the api_v2 location (api_v2.rewrite.conf).',
-        `expected both "# configuration file" headers in the nginx -T dump, got:\n${config.stdout.slice(0, 2000)}`,
+        `expected both "# configuration file" headers in the nginx -T dump, got:\n${config.slice(0, 2000)}`,
       ].join(' '),
     );
-    const occurrences = config.stdout.split('add_header X-Nl-Test-Overlap "rewrite" always;').length - 1;
+    const occurrences = config.split('add_header X-Nl-Test-Overlap "rewrite" always;').length - 1;
     assert.equal(
       occurrences,
       2,

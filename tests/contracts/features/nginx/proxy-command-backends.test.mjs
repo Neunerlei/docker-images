@@ -44,13 +44,8 @@ import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
 import { createConsumerSetup } from '../../../lib/consumer-setup.mjs';
 import { startDetached, runAttached, exec, remove } from '../../../lib/containers.mjs';
-import { pollUntil } from '../../../lib/wait.mjs';
+import { waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
-
-// Boot readiness values are per contract and generous (04-02, "Waiting"):
-// the deadline is a timeout, not an expectation; no test asserts durations.
-const BOOT_DEADLINE_MS = 120000;
-const BOOT_INTERVAL_MS = 1000;
 
 // The stable literal phrases of the four documented aborts (from the
 // entrypoint source, which names them; the docs say "named error").
@@ -58,32 +53,6 @@ const MISSING_PORT_PHRASE = '[ENTRYPOINT] Error: PROXY_APP_PORT is not set, but 
 const CASE_COLLISION_PHRASE = '[ENTRYPOINT] Error: PROXY_APP_COMMAND, PROXY_App_COMMAND differ only in case';
 const LINE_BREAK_PHRASE = '[ENTRYPOINT] Error: PROXY_APP_COMMAND must not contain line breaks';
 const STOP_WAIT_PHRASE = "[ENTRYPOINT] Error: PROXY_APP_STOP_WAIT_SECS must be a plain integer without leading zeros (seconds), got: 'abc'";
-
-/** Readiness: every supervisord program RUNNING and the HTTP probe answering. */
-async function waitUntilReady(c) {
-  let lastStatus = null;
-  await pollUntil(async () => {
-    const status = await exec(c, ['supervisorctl', 'status']);
-    if (/is not running/i.test(status.stderr)) {
-      const stopped = `the container ${c.name} stopped during boot: ${status.stderr.trim()}`;
-      throw Object.assign(
-        new Error(lastStatus === null ? stopped : `${stopped}\nlast supervisord status table:\n${lastStatus}`),
-        { retryable: false },
-      );
-    }
-    const table = programs(status.stdout);
-    if (table.length === 0) return false; // supervisord is not answering yet; keep polling
-    if (!table.every((line) => /\bRUNNING\b/.test(line))) {
-      lastStatus = table.join('\n');
-      const error = new Error(`a supervisord program is not RUNNING on boot; supervisord status table:\n${lastStatus}`);
-      if (table.some((line) => /\b(FATAL|EXITED|STOPPED)\b/.test(line))) error.retryable = false;
-      throw error;
-    }
-    lastStatus = table.join('\n');
-    const http = await exec(c, ['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1/']);
-    return http.exitCode === 0 && /^\d{3}$/.test(http.stdout.trim());
-  }, { deadlineMs: BOOT_DEADLINE_MS, intervalMs: BOOT_INTERVAL_MS });
-}
 
 /** The content of the rendered supervisor program file for one key. */
 async function programFile(c, key) {

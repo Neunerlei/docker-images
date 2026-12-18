@@ -45,10 +45,17 @@
 // carrying the suite label, registered for cleanup. On a user-defined network
 // /etc/resolv.conf names the embedded DNS 127.0.0.11.
 //
+// The optional `dns` field of a spec is an array of DNS server addresses;
+// every entry becomes one --dns argument of docker create. It is only
+// meaningful together with a `network` — on a user-defined network the
+// embedded DNS forwards external queries to these servers — and it is the
+// plumbing the resolver-area contracts use to point a container at a sibling
+// resolver.
+//
 // Stable surface (01-01-contracts-and-stability.md): this module exports
 // exactly startDetached(spec), runAttached(spec), exec(handle, cmd, options),
-// stateOf(handle), createNetwork(slug), remove(handle) and
-// removeLeftovers(label).
+// stateOf(handle), stop(handle, options), createNetwork(slug), remove(handle)
+// and removeLeftovers(label).
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -71,7 +78,7 @@ const networkCounters = new Map();
  *
  * @param {{ image: string, name: string, cmd?: string[], env?: Record<string, string>,
  *           custom?: unknown, network?: string, mounts?: MountSpec[],
- *           readOnly?: boolean }} spec
+ *           readOnly?: boolean, dns?: string[] }} spec
  *   - `cmd` is the container command as an argument array; without `cmd` the
  *     image command runs.
  *   - `env` adds environment variables.
@@ -82,6 +89,9 @@ const networkCounters = new Map();
  *   - `mounts` adds bind mounts of suite-created directories, suite volumes
  *     and tmpfs mounts (see "Mounts" below and 04-02-build-and-environment.md).
  *   - `readOnly` makes the root filesystem of the container read-only.
+ *   - `dns` adds one --dns argument per entry: the DNS servers of the
+ *     container. Only meaningful together with a `network` (see "Container
+ *     lifecycle" above).
  * @returns {Promise<{ name: string, image: string }>} the handle; bootLog()
  *   reads the collected streams from it.
  */
@@ -129,7 +139,7 @@ export async function startDetached(spec) {
  *
  * @param {{ image: string, name: string, cmd: string[], env?: Record<string, string>,
  *           custom?: unknown, network?: string, mounts?: MountSpec[],
- *           readOnly?: boolean }} spec
+ *           readOnly?: boolean, dns?: string[] }} spec
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
  */
 export async function runAttached(spec) {
@@ -193,6 +203,35 @@ export async function stateOf(handle) {
     status: state.Status,
     exitCode: state.Status === 'running' ? null : state.ExitCode,
   };
+}
+
+/**
+ * Stops the container of a handle gracefully: a `docker stop` with `-t` and
+ * the timeout (default 10 seconds), then it waits until the container is
+ * stopped and returns the container's exit code, read with `docker inspect`
+ * as stateOf() does. The container stays until remove() is called; stop
+ * registers nothing new — it works on a container the runner already tracks.
+ *
+ * @param {{ name: string } | string} handle - a startDetached() handle or a container name
+ * @param {{ timeoutSeconds?: number }} [options]
+ * @returns {Promise<{ exitCode: number }>} the exit code of the stopped container
+ */
+export async function stop(handle, { timeoutSeconds = 10 } = {}) {
+  const name = containerNameOf(handle);
+  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds <= 0) {
+    throw new TypeError('stop: timeoutSeconds must be a positive integer number of seconds');
+  }
+  await dockerOrThrow(['stop', '-t', String(timeoutSeconds), name], `docker stop failed for ${name}`);
+  // docker stop returns once the container stopped; the poll below is the
+  // wait until the state is no longer running, so the exit code read after it
+  // is the exit code of the stopped container (04-02, "Waiting": every wait
+  // is a poll with a deadline).
+  let state = null;
+  await pollUntil(async () => {
+    state = await stateOf(name);
+    return state.status !== 'running';
+  }, { deadlineMs: timeoutSeconds * 1000 + 30000, intervalMs: 100 });
+  return { exitCode: state.exitCode };
 }
 
 /**
@@ -292,6 +331,13 @@ function createArgs(spec, mountArgs = []) {
       throw new TypeError('startDetached/runAttached: readOnly must be a boolean');
     }
     if (spec.readOnly) args.push('--read-only');
+  }
+  if (spec.dns !== undefined) {
+    if (!Array.isArray(spec.dns) || spec.dns.some((server) => typeof server !== 'string' || server.trim() === '')) {
+      throw new TypeError('startDetached/runAttached: dns must be an array of DNS server address strings');
+    }
+    // Every entry becomes one --dns argument of docker create.
+    for (const server of spec.dns) args.push('--dns', server);
   }
   args.push(...mountArgs);
   for (const [key, value] of Object.entries(spec.env ?? {})) args.push('-e', `${key}=${value}`);

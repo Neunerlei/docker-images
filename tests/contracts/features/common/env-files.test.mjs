@@ -44,44 +44,8 @@ import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
 import { createConsumerSetup } from '../../../lib/consumer-setup.mjs';
 import { startDetached, exec, remove } from '../../../lib/containers.mjs';
-import { pollUntil } from '../../../lib/wait.mjs';
+import { envOf, waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
-
-// Boot readiness values are per contract and generous (04-02, "Waiting").
-const BOOT_DEADLINE_MS = 120000;
-const BOOT_INTERVAL_MS = 1000;
-
-/** Readiness: every supervisord program RUNNING and the HTTP probe answering. */
-async function waitUntilReady(c) {
-  let lastStatus = null;
-  await pollUntil(async () => {
-    const status = await exec(c, ['supervisorctl', 'status']);
-    if (/is not running/i.test(status.stderr)) {
-      const stopped = `the container ${c.name} stopped during boot: ${status.stderr.trim()}`;
-      throw Object.assign(
-        new Error(lastStatus === null ? stopped : `${stopped}\nlast supervisord status table:\n${lastStatus}`),
-        { retryable: false },
-      );
-    }
-    const table = status.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '');
-    if (table.length === 0) return false; // supervisord is not answering yet; keep polling
-    if (!table.every((line) => /\bRUNNING\b/.test(line))) {
-      lastStatus = table.join('\n');
-      const error = new Error(`a supervisord program is not RUNNING on boot; supervisord status table:\n${lastStatus}`);
-      if (table.some((line) => /\b(FATAL|EXITED|STOPPED)\b/.test(line))) error.retryable = false;
-      throw error;
-    }
-    lastStatus = table.join('\n');
-    const http = await exec(c, ['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1/']);
-    return http.exitCode === 0 && /^\d{3}$/.test(http.stdout.trim());
-  }, { deadlineMs: BOOT_DEADLINE_MS, intervalMs: BOOT_INTERVAL_MS });
-}
-
-/** printenv NAME, trimmed; empty when the variable does not exist. */
-async function printEnv(c, name) {
-  const out = await exec(c, ['bash', '-c', `printenv ${name} || true`]);
-  return out.stdout.trim();
-}
 
 test('*.env files load in alphabetical order and their assignments are auto-exported', async (t) => {
   const image = targetOrSkip(t, 'nginx');
@@ -100,14 +64,14 @@ test('*.env files load in alphabetical order and their assignments are auto-expo
   try {
     await waitUntilReady(c);
 
-    const flag = await printEnv(c, 'MY_PROJECT_FLAG');
+    const flag = await envOf(c, 'MY_PROJECT_FLAG');
     assert.equal(
       flag,
       'on',
       'docs/common.md › "Environment Files": a *.env assignment is auto-exported and visible in the container; expected "on", got:\n'
         + JSON.stringify(flag),
     );
-    const order = await printEnv(c, 'MY_LOAD_ORDER');
+    const order = await envOf(c, 'MY_LOAD_ORDER');
     assert.equal(
       order,
       'second',
@@ -222,14 +186,14 @@ test('an env-file input reaches the derived upload variables', async (t) => {
   try {
     await waitUntilReady(c);
 
-    const bytes = await printEnv(c, 'MAX_UPLOAD_SIZE_BYTES');
+    const bytes = await envOf(c, 'MAX_UPLOAD_SIZE_BYTES');
     assert.equal(
       bytes,
       '524288000',
       'docs/common.md › "Environment Files": an env-file MAX_UPLOAD_SIZE=500M reaches the derived MAX_UPLOAD_SIZE_BYTES (the parsed byte value); expected "524288000", got:\n'
         + JSON.stringify(bytes),
     );
-    const bodySize = await printEnv(c, 'NGINX_CLIENT_MAX_BODY_SIZE');
+    const bodySize = await envOf(c, 'NGINX_CLIENT_MAX_BODY_SIZE');
     assert.equal(
       bodySize,
       '500M',
@@ -262,14 +226,14 @@ test('a ${VAR} reference in the same .env file sees the load-time pass-1 value',
   try {
     await waitUntilReady(c);
 
-    const pass1 = await printEnv(c, 'MY_UPLOAD_BYTES_PASS1');
+    const pass1 = await envOf(c, 'MY_UPLOAD_BYTES_PASS1');
     assert.equal(
       pass1,
       '104857600',
       'docs/common.md › "Environment Files" (caveat 1): a ${VAR} reference in the same .env file expands to the load-time pass-1 value — the byte count of the 100M default; expected "104857600", got:\n'
         + JSON.stringify(pass1),
     );
-    const corrected = await printEnv(c, 'MAX_UPLOAD_SIZE_BYTES');
+    const corrected = await envOf(c, 'MAX_UPLOAD_SIZE_BYTES');
     assert.equal(
       corrected,
       '524288000',
@@ -298,7 +262,7 @@ test('a derived variable set to exactly its default counts as not set and is rec
   const recompute = await startDetached({ image, name: 'env-files-recompute', custom: recomputeSetup, env: recomputeSetup.env });
   try {
     await waitUntilReady(recompute);
-    const recomputed = await printEnv(recompute, 'NGINX_CLIENT_MAX_BODY_SIZE');
+    const recomputed = await envOf(recompute, 'NGINX_CLIENT_MAX_BODY_SIZE');
     assert.equal(
       recomputed,
       '500M',
@@ -317,7 +281,7 @@ test('a derived variable set to exactly its default counts as not set and is rec
   const pinned = await startDetached({ image, name: 'env-files-real-pin', custom: pinSetup, env: pinSetup.env });
   try {
     await waitUntilReady(pinned);
-    const value = await printEnv(pinned, 'NGINX_CLIENT_MAX_BODY_SIZE');
+    const value = await envOf(pinned, 'NGINX_CLIENT_MAX_BODY_SIZE');
     assert.equal(
       value,
       '111M',
@@ -352,21 +316,21 @@ test('markers apply per pass and an env-file ENVIRONMENT=dev selects .dev.-marke
   try {
     await waitUntilReady(c);
 
-    const devShell = await printEnv(c, 'MY_FROM_DEV_MARKED_ENVSH');
+    const devShell = await envOf(c, 'MY_FROM_DEV_MARKED_ENVSH');
     assert.equal(
       devShell,
       'selected',
       'docs/common.md › "Environment Files" (caveat 3): an env-file ENVIRONMENT=dev is normalized before the .env.sh pass, so the .dev.-marked .env.sh file is selected; expected "selected", got:\n'
         + JSON.stringify(devShell),
     );
-    const devStatic = await printEnv(c, 'MY_FROM_DEV_MARKED_ENV');
+    const devStatic = await envOf(c, 'MY_FROM_DEV_MARKED_ENV');
     assert.equal(
       devStatic,
       '',
       'docs/common.md › "Environment Files" (caveat 3): *.env files are marker-filtered using the container-environment values — the .dev.-marked .env file is not selected by an env-file ENVIRONMENT=dev; expected an empty value, got:\n'
         + JSON.stringify(devStatic),
     );
-    const prodShell = await printEnv(c, 'MY_FROM_PROD_MARKED_ENVSH');
+    const prodShell = await envOf(c, 'MY_FROM_PROD_MARKED_ENVSH');
     assert.equal(
       prodShell,
       '',

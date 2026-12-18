@@ -36,13 +36,8 @@ import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
 import { createConsumerSetup } from '../../../lib/consumer-setup.mjs';
 import { startDetached, exec, remove } from '../../../lib/containers.mjs';
-import { pollUntil } from '../../../lib/wait.mjs';
+import { renderedNginxConfig, waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
-
-// Boot readiness values are per contract and generous (04-02, "Waiting"):
-// the deadline is a timeout, not an expectation; no test asserts durations.
-const BOOT_DEADLINE_MS = 120000;
-const BOOT_INTERVAL_MS = 1000;
 
 // The documented bridge warning (docs/migration/2026-11-16-proxy-snippet-
 // include-pattern.md; stable literal phrase from the boot log).
@@ -80,45 +75,10 @@ function backendCommand(pidName, confName) {
   return `nginx -e /tmp/nl-${pidName}-error.log -c /tmp/${confName}`;
 }
 
-/** Readiness: every supervisord program RUNNING and the HTTP probe answering. */
-async function waitUntilReady(c) {
-  let lastStatus = null;
-  await pollUntil(async () => {
-    const status = await exec(c, ['supervisorctl', 'status']);
-    if (/is not running/i.test(status.stderr)) {
-      const stopped = `the container ${c.name} stopped during boot: ${status.stderr.trim()}`;
-      throw Object.assign(
-        new Error(lastStatus === null ? stopped : `${stopped}\nlast supervisord status table:\n${lastStatus}`),
-        { retryable: false },
-      );
-    }
-    const table = programs(status.stdout);
-    if (table.length === 0) return false; // supervisord is not answering yet; keep polling
-    if (!table.every((line) => /\bRUNNING\b/.test(line))) {
-      lastStatus = table.join('\n');
-      const error = new Error(`a supervisord program is not RUNNING on boot; supervisord status table:\n${lastStatus}`);
-      if (table.some((line) => /\b(FATAL|EXITED|STOPPED)\b/.test(line))) error.retryable = false;
-      throw error;
-    }
-    lastStatus = table.join('\n');
-    const http = await exec(c, ['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1/']);
-    return http.exitCode === 0 && /^\d{3}$/.test(http.stdout.trim());
-  }, { deadlineMs: BOOT_DEADLINE_MS, intervalMs: BOOT_INTERVAL_MS });
-}
-
 /** The response headers of one path, as one string (curl -D -). */
 async function httpHeaders(c, requestPath) {
   const result = await exec(c, ['curl', '-s', '-o', '/dev/null', '-D', '-', `http://127.0.0.1${requestPath}`]);
   return result.stdout;
-}
-
-/** The full running nginx configuration, one string (nginx -T, merged output). */
-async function renderedNginxConfig(c) {
-  return exec(c, ['bash', '-c', 'nginx -T 2>&1']);
-}
-
-function programs(statusOutput) {
-  return statusOutput.split('\n').map((line) => line.trim()).filter((line) => line !== '');
 }
 
 test('the dot is the key boundary: a snippet is included by its own key, not by a prefix-sharing key', async (t) => {
@@ -184,17 +144,12 @@ test('the dot is the key boundary: a snippet is included by its own key, not by 
 
     // Both rendered snippets are part of the running configuration.
     const config = await renderedNginxConfig(c);
-    assert.equal(
-      config.exitCode,
-      0,
-      'docs/nginx.md › "1.2 Per-Service Snippets (Proxy Mode Only)": the rendered nginx configuration loads (nginx -T); expected exit code 0, got ' + config.exitCode,
-    );
     assert.ok(
-      config.stdout.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.cache.conf:`)
-        && config.stdout.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api_v2.rewrite.conf:`),
+      config.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.cache.conf:`)
+        && config.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api_v2.rewrite.conf:`),
       [
         'docs/nginx.md › "1.2 Per-Service Snippets (Proxy Mode Only)": both per-service snippets are rendered and part of the running configuration.',
-        `expected the "# configuration file" headers of api.cache.conf and api_v2.rewrite.conf in the nginx -T dump, got:\n${config.stdout.slice(0, 2000)}`,
+        `expected the "# configuration file" headers of api.cache.conf and api_v2.rewrite.conf in the nginx -T dump, got:\n${config.slice(0, 2000)}`,
       ].join(' '),
     );
 
@@ -253,17 +208,12 @@ test('the exact <key>.conf form is included for backward compatibility', async (
     );
 
     const config = await renderedNginxConfig(c);
-    assert.equal(
-      config.exitCode,
-      0,
-      'docs/nginx.md › "1.2 Per-Service Snippets (Proxy Mode Only)": the rendered nginx configuration loads (nginx -T); expected exit code 0, got ' + config.exitCode,
-    );
     assert.ok(
-      config.stdout.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.conf:`)
-        && config.stdout.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.cache.conf:`),
+      config.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.conf:`)
+        && config.includes(`# configuration file ${RENDERED_SNIPPETS_DIR}/api.cache.conf:`),
       [
         'docs/nginx.md › "1.2 Per-Service Snippets (Proxy Mode Only)": both the exact form (api.conf) and the dotted form (api.cache.conf) are part of the running configuration.',
-        `expected the "# configuration file" headers of api.conf and api.cache.conf in the nginx -T dump, got:\n${config.stdout.slice(0, 2000)}`,
+        `expected the "# configuration file" headers of api.conf and api.cache.conf in the nginx -T dump, got:\n${config.slice(0, 2000)}`,
       ].join(' '),
     );
 

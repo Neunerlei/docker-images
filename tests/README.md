@@ -201,7 +201,8 @@ Helper modules and their exports:
 |---|---|
 | [`lib/builds.mjs`](lib/builds.mjs) | `BUILDS`, `resolveBuild(name)`, `resolveTarget(build)`, `targetOrSkip(t, build)`, `selectedBuilds()`, `BuildNotSelected` |
 | [`lib/image-build.mjs`](lib/image-build.mjs) | `buildImage(build, {label})`, `buildUnitImage(build, {label, base})`, `buildConsumerImage({base, dockerfile, slug, label})` |
-| [`lib/containers.mjs`](lib/containers.mjs) | `startDetached({image, name, cmd?, env?, custom?, network?, mounts?, readOnly?})`, `runAttached({image, name, cmd, env?, custom?, network?, mounts?, readOnly?})`, `exec(handle, cmd, options)`, `stateOf(handle)`, `createNetwork(slug)`, `remove(handle)`, `removeLeftovers(label)` |
+| [`lib/containers.mjs`](lib/containers.mjs) | `startDetached({image, name, cmd?, env?, custom?, network?, mounts?, readOnly?, dns?})`, `runAttached({image, name, cmd, env?, custom?, network?, mounts?, readOnly?, dns?})`, `exec(handle, cmd, options)`, `stateOf(handle)`, `stop(handle, {timeoutSeconds?})`, `createNetwork(slug)`, `remove(handle)`, `removeLeftovers(label)` |
+| [`lib/boot.mjs`](lib/boot.mjs) | `waitUntilReady(container, {http?})`, `envOf(container, name)`, `renderedNginxConfig(container)` |
 | [`lib/wait.mjs`](lib/wait.mjs) | `pollUntil(tryFn, {deadlineMs, intervalMs})` |
 | [`lib/boot-log.mjs`](lib/boot-log.mjs) | `bootLog(handle)`, `warningLines(log)`, `assertWarningSet(log, phrases)` |
 | [`lib/consumer-setup.mjs`](lib/consumer-setup.mjs) | `createConsumerSetup({files, env})` |

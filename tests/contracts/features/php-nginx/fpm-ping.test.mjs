@@ -29,48 +29,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
 import { startDetached, exec, remove } from '../../../lib/containers.mjs';
-import { pollUntil } from '../../../lib/wait.mjs';
+import { renderedNginxConfig, waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
-
-// Boot readiness values are per contract and generous (04-02, "Waiting"):
-// the deadline is a timeout, not an expectation; no test asserts durations.
-const BOOT_DEADLINE_MS = 120000;
-const BOOT_INTERVAL_MS = 1000;
-
-/** Readiness: every supervisord program RUNNING and the HTTP probe answering. */
-async function waitUntilReady(c) {
-  let lastStatus = null;
-  await pollUntil(async () => {
-    const status = await exec(c, ['supervisorctl', 'status']);
-    if (/is not running/i.test(status.stderr)) {
-      const stopped = `the container ${c.name} stopped during boot: ${status.stderr.trim()}`;
-      throw Object.assign(
-        new Error(lastStatus === null ? stopped : `${stopped}\nlast supervisord status table:\n${lastStatus}`),
-        { retryable: false },
-      );
-    }
-    const table = status.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '');
-    if (table.length === 0) return false; // supervisord is not answering yet; keep polling
-    if (!table.every((line) => /\bRUNNING\b/.test(line))) {
-      lastStatus = table.join('\n');
-      const error = new Error(`a supervisord program is not RUNNING on boot; supervisord status table:\n${lastStatus}`);
-      if (table.some((line) => /\b(FATAL|EXITED|STOPPED)\b/.test(line))) error.retryable = false;
-      throw error;
-    }
-    lastStatus = table.join('\n');
-    const http = await exec(c, ['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1/']);
-    return http.exitCode === 0 && /^\d{3}$/.test(http.stdout.trim());
-  }, { deadlineMs: BOOT_DEADLINE_MS, intervalMs: BOOT_INTERVAL_MS });
-}
 
 /** HTTP status probe inside the container (curl -w %{http_code}). */
 function httpStatus(c, url) {
   return exec(c, ['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', url]);
-}
-
-/** The full running nginx configuration, one string (nginx -T, merged output). */
-function renderedNginxConfig(c) {
-  return exec(c, ['bash', '-c', 'nginx -T 2>&1']);
 }
 
 const FPM_LOCATION_HEADER = 'location ~ ^/(fpm-status|fpm-ping)$ {';
@@ -132,12 +96,6 @@ test('the fpm-ping and fpm-status locations render the documented access rule an
     await waitUntilReady(c);
 
     const config = await renderedNginxConfig(c);
-    assert.equal(
-      config.exitCode,
-      0,
-      'docs/common.md › "Health check opt-out (php-nginx)": the rendered nginx configuration loads (nginx -T); expected exit code 0, got '
-        + config.exitCode,
-    );
 
     // The documented rule, rendered: auth_basic off; plus allow 127.0.0.1;
     // deny all; in the /fpm-ping and /fpm-status location block. The block is
@@ -147,23 +105,23 @@ test('the fpm-ping and fpm-status locations render the documented access rule an
     // whole-dump search could pass from the wrong block. The block carries no
     // nested braces (shipped template), so the first `}` after the header
     // closes it.
-    const blockStart = config.stdout.indexOf(FPM_LOCATION_HEADER);
+    const blockStart = config.indexOf(FPM_LOCATION_HEADER);
     assert.ok(
       blockStart !== -1,
       [
         'docs/common.md › "Health check opt-out (php-nginx)": the /fpm-ping and /fpm-status locations carry the opt-out.',
-        `expected the location block ${JSON.stringify(FPM_LOCATION_HEADER)} in the nginx -T dump, got:\n${config.stdout.slice(0, 2000)}`,
+        `expected the location block ${JSON.stringify(FPM_LOCATION_HEADER)} in the nginx -T dump, got:\n${config.slice(0, 2000)}`,
       ].join(' '),
     );
-    const closingBrace = config.stdout.indexOf('}', blockStart + FPM_LOCATION_HEADER.length);
+    const closingBrace = config.indexOf('}', blockStart + FPM_LOCATION_HEADER.length);
     assert.ok(
       closingBrace !== -1,
       [
         'docs/common.md › "Health check opt-out (php-nginx)": the /fpm-ping and /fpm-status location block is closed in the nginx -T dump.',
-        `expected a closing brace after ${JSON.stringify(FPM_LOCATION_HEADER)}, got:\n${config.stdout.slice(blockStart, blockStart + 2000)}`,
+        `expected a closing brace after ${JSON.stringify(FPM_LOCATION_HEADER)}, got:\n${config.slice(blockStart, blockStart + 2000)}`,
       ].join(' '),
     );
-    const fpmBlock = config.stdout.slice(blockStart, closingBrace);
+    const fpmBlock = config.slice(blockStart, closingBrace);
     for (const directive of ['allow 127.0.0.1;', 'deny all;', 'auth_basic off;']) {
       assert.ok(
         fpmBlock.includes(directive),

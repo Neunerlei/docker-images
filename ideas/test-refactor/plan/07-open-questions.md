@@ -26,6 +26,7 @@ No open question blocks the start of phase 1. Each open question names the tasks
 | Does a golden tier exist? | No. The compare mode and the discovery diff replace it (D19). |
 | How is migration coverage tracked? | The coverage ledger maps every layer, guide, and note to one contract (D20). |
 | Do wrapper-bash unit tests work before any boot? | Before any boot the wrapper bash sources nothing (`/container/work/container-vars.sh` does not exist), and `exec /bin/_bash "$@"` keeps the arguments. Verified on 2026-12-18 for all 48 combinations of build and unit file: the TAP results are identical when bats starts through the wrapper and when it starts through `/bin/_bash`; nothing needs the fallback. |
+| Do worker-lifetime contracts observe process replacement without asserting on time? | Yes. The lifetime contract implements the design; measured on 2026-12-18: the process id changed inside one poll deadline of 150 s, the test needs about 72 s, and no wall-clock value is asserted. |
 
 ## Open questions
 
@@ -35,7 +36,6 @@ No open question blocks the start of phase 1. Each open question names the tasks
 | OQ2 `[?]` | Is the runtime target of S7 reached — at most 10 minutes per build on a GitHub-hosted runner? | Task 1.3.5, the caching tasks of [`04-07-ci.md`](04-07-ci.md) | Local measurement of 2026-12-18 on the maintainer's machine: the full suite (four baseline contracts and the ledger, 13 tests) passed twice in a row; wall-clock time 71 s each; build of the four images 3.2 s with a warm layer cache; tests 67.5 s (nginx 10 s, node-nginx 24 s, python-nginx 10 s, php-nginx 23 s, ledger below 1 s). The first build with a cold layer cache took longer: php-nginx 2 min 4 s (it compiles two PHP extensions), python-nginx 44 s, node-nginx 25 s. OQ2 stays open for two reasons: the numbers are local, not from a GitHub-hosted runner, and the suite grows in phase 2 and phase 3 (about 55 more contract files). The CI-side half of task 1.3.3 and task 1.3.4 completes when the maintainer pushes the branch. |
 | OQ3 `[?]` | Which base image does the deferred php-nginx build from the 8.2 directory use for tests? | The deferred phase only | The 8.6 build uses `library/php:8.6-fpm-trixie`; the 8.2 decision is its own. The publish configuration gives the deferred build the base image line `library/php:8.2.x-fpm-trixie`; only the patch number is open. Observation: `src/php-nginx/7.4` also exists and is treated like 8.2 — deferred, out of scope. |
 | OQ4 `[?]` | Is the plan directory removed when the suite lands? | Task 6.2 | The earlier convention of this repository removes the plan when the work is done. |
-| OQ5 `[?]` | Do contracts for worker lifetime observe process replacement without asserting on time? | Task 3.7.2 | The plan gives the design: smallest allowed budget (`1` minute), zero jitter, a worker command that writes its process id, one poll deadline for the id change. Confirm during implementation. |
 
 ## Documentation observations (not resolved by this plan)
 
@@ -47,8 +47,11 @@ Observed while reading the documentation and the source. Listed for a maintainer
 4. The boot log prints the detected resolver list in the line `NGINX_RESOLVER=…`. That value depends on the machine. A contract that asserts a line with it sets `NGINX_RESOLVER` explicitly.
 5. `docker build` prints `InvalidDefaultArgInFrom` for every image: the Dockerfiles declare `ARG SOURCE_IMAGE` without a default. The warning is harmless for the suite. The fix is a change under `src/`, outside this plan.
 6. Six actionlint findings in five publish workflows (the `latest-tag` input typing). The maintainer fixes them; then the report-only actionlint step of the test workflow becomes a gate.
-7. `src/_common/v1/container/entrypoint/util.d/for-each-filtered-file-in-dir.sh`: its header says it iterates over files; the `find` call has no `-type f`, so a permissive pattern can match the starting directory and subdirectories. Every production call site uses a suffix pattern, so the difference never shows.
+7. Fixed (D30, 2026-12-18): `for_each_filtered_file_in_dir` passes `-mindepth 1`, so the start directory is never offered as a template. The earlier observation about `for-each-filtered-file-in-dir.sh` (header says files, `find` had no `-type f`) is closed by that fix.
 8. Two informational lines go to stdout, not stderr: the stale-link notice of the dotfile bridge in `legacy.d/2026-11-12-www-data-home-directory.sh`, and the note about an inert lifetime budget in `util.d/validate-worker-lifetime.sh`. A contract that asserts one of them reads the stdout stream.
+9. `docs/common.md` › "Environment Files" does not state that a value with spaces in a `.env` file must be quoted. An unquoted value is executed as a command, and the boot aborts with exit code 127.
+10. The nginx worker processes make their environment unreadable. A scan of process environments inside the container reads the nginx master, supervisord and every other process, never the workers.
+11. `docs/nginx.md` › "Basic Authentication" promises that the error pages stay reachable without credentials; no contract covers that promise yet.
 
 ## Accepted limitations
 
@@ -88,3 +91,11 @@ Observed while reading the documentation and the source. Listed for a maintainer
 | D21 | Clean room: implementers never read the former suite; only reviewers use the external copy, in phase 5. |
 | D22 | Out of scope and deferred: the 8.2 php-nginx build, other published tags, other architectures, publish gating, per-commit tags, the delivery-model change, real downstream repositories as inputs. |
 | D23 | `patch` is an explicit default dependency of every image (the default dependency list of the installer), as `less` is. The note `docs/breaking-changes/2026-12-16-apt-install-without-recommends.md` is corrected; the contract asserts the presence of `patch`. Reason: the note said `patch` was gone from all images; measured, it was gone from nginx and node-nginx only (php-nginx ships it with its base image; python-nginx keeps it through `build-essential` → `dpkg-dev` → `patch`). The maintainer decided on 2026-12-18: the images become consistent. |
+| D24 | A template that contains `[[DEBUG_VARS]]` stops the boot. The image was fixed on 2026-12-18: `render_template_with` ends the boot with the exit code of the render engine and writes no output file. Before, the boot continued with an empty rendered file. |
+| D25 | Snippets in `nginx/location/` (root-location snippets) are a feature of the runtime images. The plain nginx image in static mode has no root location block and includes no such snippet. The documentation was corrected: `docs/nginx.md` section 1.3 is titled "Root Location Snippets (Runtime Images Only)". |
+| D26 | The development scaffolding creates an empty `certs/` directory. The image was fixed. |
+| D27 | After a fatal supervised program the container exits with code `70`. `tini` is PID 1 of every image and is installed by the installer; a script of the image starts supervisord, forwards the stop signals and exits with `70` when the crash listener left a marker, otherwise with the exit code of supervisord. The names of the script and of the marker follow in a later edit. |
+| D28 | `DOCKER_SERVICE_ABS_PATH` ends without a trailing slash. The two examples of `docs/common.md` were corrected. |
+| D29 | `pip` on python-nginx is environment-wrapped and runs as `www-data`, as the documentation promises. The image was fixed: the pip upgrade runs inside the installer through `--exec-after-dependencies`, before the installer generates the wrappers. |
+| D30 | The file iterator of the entrypoint (`for_each_filtered_file_in_dir`) passes `-mindepth 1`, so the start directory is never offered as a template. The fix of D24 made this latent defect fatal. |
+| D31 | Documentation conventions stated on 2026-12-18: an aborted boot exits with code `1`; `NGINX_KEEPALIVE_TIMEOUT` is, when omitted, the sum of the proxy connect, send and read timeouts in seconds. |

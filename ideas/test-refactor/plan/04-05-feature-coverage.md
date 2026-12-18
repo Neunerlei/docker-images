@@ -9,6 +9,7 @@ Rules for this page:
 3. A behaviour without a documentation statement gets no row, and later no contract (D7).
 4. The sub-phases of phase 3 are parallel, because their files are disjoint.
 5. A pointer names the heading text without trailing marker tags and without bold markers. Four headings of `docs/nginx.md` carry the marker tags. A pointer may also name a table row (a variable name) when the documentation states the behaviour in a variable table; the format is `file › "heading" › row VARIABLE`.
+6. A contract asserts a formula only when the documentation states the formula (D31).
 
 Pointer format: `file › "heading"`. Build column: the build the contract runs on.
 
@@ -18,7 +19,7 @@ Pointer format: `file › "heading"`. Build column: the build the contract runs 
 |---|---|---|---|
 | `ENVIRONMENT=development` plus an empty custom mount scaffolds the customization skeleton on boot | `docs/common.md` › "The ENVIRONMENT Switch"; `docs/common.md` › "The Custom Directory" | `features/common/dev-scaffolding.test.mjs` | nginx |
 | `reload-supervisor` applies changed supervisor configuration without a container restart | `docs/common.md` › "Utility Commands" | `features/common/reload-supervisor.test.mjs` | nginx |
-| A supervisor program that fails repeatedly exits the whole container (no dead worker hides) | `docs/common.md` › "Supervisor and Fatal Failures" | `features/node-nginx/fatal-exit.test.mjs` | node-nginx |
+| A supervisor program that fails repeatedly exits the whole container with code `70` (no dead worker hides) | `docs/common.md` › "Supervisor and Fatal Failures"; `docs/node-nginx.md` › "Automatic Container Restart on Fatal Failures" | `features/common/fatal-exit.test.mjs` | nginx |
 
 Command handling (exact argv, single-string fallback) is a migration contract; see [`04-04-migration-contracts.md`](04-04-migration-contracts.md). The documented default HTTP response of each build is part of its baseline contract (see [`04-03-contracts.md`](04-03-contracts.md)).
 
@@ -34,7 +35,7 @@ Command handling (exact argv, single-string fallback) is a migration contract; s
 | Markers apply per pass; an env-file `ENVIRONMENT=dev` selects `.dev.`-marked `.env.sh` files | `docs/common.md` › "Environment Files" (caveat 3); `docs/migration/2026-11-17-environment-pipeline.md` › "Markers" | `features/common/env-files.test.mjs` | nginx |
 | Mode and features cannot come from env files (`NODE_WORKER_COMMAND` in a `.env` does nothing) | `docs/common.md` › "Environment Files" (caveat 4); `docs/migration/2026-11-17-environment-pipeline.md` › "Caveats" | `features/node-nginx/env-files-mode.test.mjs` | node-nginx |
 | An env-file `MAX_UPLOAD_SIZE=500M` reaches `PHP_UPLOAD_MAX_FILESIZE` and `PHP_POST_MAX_SIZE` | `docs/migration/2026-11-17-environment-pipeline.md` › "Behavior Changes on Rebuild" | `features/php-nginx/env-files-upload.test.mjs` | php-nginx |
-| Boot-time derivations: `MAX_UPLOAD_SIZE_BYTES` parses `MAX_UPLOAD_SIZE`; `DOCKER_SERVICE_ABS_PATH` composes project and service path; `NGINX_KEEPALIVE_TIMEOUT` derives from the proxy timeouts | `docs/common.md` › "MAX_UPLOAD_SIZE and Friends"; `docs/common.md` › "Path Composition"; per-image tables of `docs/nginx.md` | `features/common/derived-vars.test.mjs` | nginx |
+| Boot-time derivations: `MAX_UPLOAD_SIZE_BYTES` parses `MAX_UPLOAD_SIZE`; `DOCKER_SERVICE_ABS_PATH` composes project and service path without a trailing slash; `NGINX_KEEPALIVE_TIMEOUT` derives from the proxy timeouts | `docs/common.md` › "MAX_UPLOAD_SIZE and Friends"; `docs/common.md` › "Path Composition"; per-image tables of `docs/nginx.md` | `features/common/derived-vars.test.mjs` | nginx |
 | `NODE_ENV` derives from `ENVIRONMENT`; an explicit value always wins | `docs/node-nginx.md` › "ENVIRONMENT and `NODE_ENV` Derivation" | `features/node-nginx/env-derivation.test.mjs` | node-nginx |
 | `APP_ENV`, `FLASK_ENV` and `APP_DEBUG` derive from `ENVIRONMENT`; explicit values win | `docs/python-nginx.md` › "ENVIRONMENT, `APP_ENV`, and `FLASK_ENV` Derivation" | `features/python-nginx/env-derivation.test.mjs` | python-nginx |
 | `APP_ENV` and `APP_DEBUG` derive from `ENVIRONMENT` and `PHP_PROD_DEBUG`; explicit values win | `docs/php-nginx.md` › "ENVIRONMENT, `APP_ENV` and `APP_DEBUG` Derivation" | `features/php-nginx/env-derivation.test.mjs` | php-nginx |
@@ -50,7 +51,6 @@ Command handling (exact argv, single-string fallback) is a migration contract; s
 | A dead upstream answers 502 with the built-in error page | `docs/common.md` › "Custom Error Pages"; dead-upstream rule of [`04-02-build-and-environment.md`](04-02-build-and-environment.md) | `features/nginx/proxy-routing.test.mjs` | nginx |
 | Per-service snippets (`<key>.<name>.conf`) land in that key's location; the exact `<key>.conf` form works; the dot is the key boundary | `docs/nginx.md` › "1.2 Per-Service Snippets (Proxy Mode Only)"; `docs/migration/2026-11-16-proxy-snippet-include-pattern.md` | `features/nginx/proxy-snippets.test.mjs` | nginx |
 | Static mode serves `NGINX_DOC_ROOT` with the default `try_files` | `docs/nginx.md` › "Static Mode In-Depth" | `features/nginx/static-mode.test.mjs` | nginx |
-| Root-location snippets (`nginx/location/`) are included in the root location | `docs/nginx.md` › "1.3 Root Location Snippets (Static Mode Only)" | `features/nginx/static-mode.test.mjs` | nginx |
 | A backend command is supervised as `proxy-<key>` as `www-data`; a missing port aborts; case-colliding keys abort; a line break in the command aborts; a non-integer stop wait aborts; `%` is escaped; `${VAR}` is not expanded | `docs/nginx.md` › "Backends inside the container" | `features/nginx/proxy-command-backends.test.mjs` | nginx |
 
 ## Area 3.4 — Basic authentication
@@ -90,12 +90,12 @@ The outside-probe 403 promise of the fpm-ping opt-out is not testable from insid
 | Behaviour | Documentation pointer | Contract file | Build |
 |---|---|---|---|
 | `<RUNTIME>_WORKER_COMMAND` disables the web server and runs the command under supervisor; `*_WORKER_PROCESS_COUNT` runs several | `docs/common.md` › "Worker Mode"; `docs/node-nginx.md` › "Worker Mode In-Depth" | `features/node-nginx/worker-mode.test.mjs` | node-nginx |
-| Worker lifetime recycling replaces the worker process within a poll deadline at the smallest budget; the container keeps running | `docs/common.md` › "Worker lifetime recycling"; design note OQ5 in [`07-open-questions.md`](07-open-questions.md) | `features/node-nginx/worker-lifetime.test.mjs` | node-nginx |
+| Worker lifetime recycling replaces the worker process within a poll deadline at the smallest budget; the container keeps running | `docs/common.md` › "Worker lifetime recycling"; resolved design note OQ5 in [`07-open-questions.md`](07-open-questions.md) | `features/node-nginx/worker-lifetime.test.mjs` | node-nginx |
 | A non-integer lifetime or jitter aborts the boot with the named error; a budget without a worker command logs an informational note and changes nothing | `docs/common.md` › "Worker lifetime recycling" | `features/node-nginx/worker-lifetime.test.mjs` | node-nginx |
 | `limit-worker-lifetime` with `--lifetime 0` runs the command unchanged as the command itself | `docs/common.md` › "Utility Commands"; `docs/python-nginx.md` › "`limit-worker-lifetime`" | `features/common/limit-worker-lifetime.test.mjs` | nginx |
 | `GUNICORN_STOP_WAIT_SECS` defaults to `GUNICORN_GRACEFUL_TIMEOUT + 10` and follows an override | `docs/python-nginx.md` › "Configuration via Environment Variables" › row `GUNICORN_STOP_WAIT_SECS`; `docs/common.md` › "Behavior Changes" | `features/python-nginx/gunicorn-stop-wait.test.mjs` | python-nginx |
 
-Recycling observation design (OQ5): set the budget to the smallest allowed value, `1`, with zero jitter. The worker command writes its process id to a file in a loop. The contract polls that file until the process id changes, inside one poll deadline. The contract asserts that the id changed and the container still runs. It asserts no wall-clock time.
+Recycling observation design (OQ5, resolved): set the budget to the smallest allowed value, `1`, with zero jitter. The worker command writes its process id to a file in a loop. The contract polls that file until the process id changes, inside one poll deadline. The contract asserts that the id changed and the container still runs. It asserts no wall-clock time.
 
 ## Area 3.8 — TLS and the resolver
 
@@ -125,7 +125,7 @@ The refuse-to-boot marker, `--allow-boot`, and the legacy invocation are migrati
 | Container values take precedence over inline overrides (`docker exec -e`) | `docs/common.md` › "The Shell Environment and the Bash Wrapper" | `features/common/bash-wrapper.test.mjs` | nginx |
 | `node` is env-wrapped; `_node` is the original and keeps an inline override | `docs/node-nginx.md` › "npm and pnpm"; `docs/common.md` › "The Shell Environment and the Bash Wrapper" | `features/node-nginx/wrapped-cli.test.mjs` | node-nginx |
 | `npm` and `pnpm` always run as `www-data` | `docs/node-nginx.md` › "npm and pnpm" | `features/node-nginx/wrapped-cli.test.mjs` | node-nginx |
-| `python` and `pip` are env-wrapped; `pip` always runs as `www-data`; `_python`/`_pip` are the originals | `docs/python-nginx.md` › "The Shell Environment and the Bash Wrapper"; `docs/python-nginx.md` › "Installing Custom Dependencies" | `features/python-nginx/wrapped-cli.test.mjs` | python-nginx |
+| `python` is env-wrapped; `pip` is environment-wrapped and always runs as `www-data` (restored, D29); `_python`/`_pip` are the originals | `docs/python-nginx.md` › "The Shell Environment and the Bash Wrapper"; `docs/python-nginx.md` › "Installing Custom Dependencies" | `features/python-nginx/wrapped-cli.test.mjs` | python-nginx |
 | `php` is env-wrapped and runs as the invoking user; `composer` always runs as `www-data`; `_php`/`_composer` are the originals | `docs/php-nginx.md` › "Composer"; `docs/common.md` › "The Shell Environment and the Bash Wrapper" | `features/php-nginx/wrapped-cli.test.mjs` | php-nginx |
 
 ## Area 3.11 — Secret isolation

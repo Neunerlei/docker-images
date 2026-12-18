@@ -90,13 +90,15 @@ Every task writes one contract file per [`04-04-migration-contracts.md`](04-04-m
 
 ## Phase 3 — Feature contracts by area
 
+> **Status (2026-12-18):** The 41 feature contracts are written; an independent review approved them with findings; the findings are being applied. Six mismatches between documentation and images were decided by the maintainer (D24 to D29), and the contracts are aligned with the decisions.
+
 Eleven sub-phases. Their files are disjoint, so the sub-phases can run in parallel. Every task writes the contract file named in the row of [`04-05-feature-coverage.md`](04-05-feature-coverage.md), from the documentation pointer in that row.
 
 | # | Task | Dependencies | Notes |
 |---|---|---|---|
 | 3.1.1 | Write `features/common/dev-scaffolding.test.mjs` | 1.1.8, 1.2.1 | Area 3.1 |
 | 3.1.2 | Write `features/common/reload-supervisor.test.mjs` | 1.1.8, 1.2.1 | Area 3.1 |
-| 3.1.3 | Write `features/node-nginx/fatal-exit.test.mjs` | 1.1.8, 1.2.2 | Area 3.1; attached run |
+| 3.1.3 | Write `features/common/fatal-exit.test.mjs` | 1.1.8, 1.2.1 | Area 3.1; exit code 70; shared behaviour, therefore on the reference image |
 | 3.2.1 | Write `features/common/env-files.test.mjs` | 1.1.8, 1.2.1 | Area 3.2; the six documented env-file behaviours |
 | 3.2.2 | Write `features/common/derived-vars.test.mjs` | 1.1.8, 1.2.1 | Area 3.2 |
 | 3.2.3 | Write `features/node-nginx/env-derivation.test.mjs` | 1.1.8, 1.2.2 | Area 3.2 |
@@ -120,7 +122,7 @@ Eleven sub-phases. Their files are disjoint, so the sub-phases can run in parall
 | 3.6.2 | Write `features/common/puid-pgid.test.mjs` | 1.1.8, 1.2.1 | Area 3.6; includes the read-only abort and the 33/33 exception |
 | 3.6.3 | Write `features/common/read-only-filesystem.test.mjs` | 1.1.8, 1.2.1 | Area 3.6; includes the reset and home-survival checks |
 | 3.7.1 | Write `features/node-nginx/worker-mode.test.mjs` | 1.1.8, 1.2.2 | Area 3.7 |
-| 3.7.2 | Write `features/node-nginx/worker-lifetime.test.mjs` | 3.7.1 | Area 3.7; the OQ5 design: smallest budget, poll for a process-id change |
+| 3.7.2 | Write `features/node-nginx/worker-lifetime.test.mjs` | 3.7.1 | Area 3.7; the resolved OQ5 design: smallest budget, poll for a process-id change |
 | 3.7.3 | Write `features/common/limit-worker-lifetime.test.mjs` | 1.1.8, 1.2.1 | Area 3.7; exec pass-through with `--lifetime 0` |
 | 3.7.4 | Write `features/python-nginx/gunicorn-stop-wait.test.mjs` | 1.1.8, 1.2.3 | Area 3.7 |
 | 3.8.1 | Write `features/common/tls-direct.test.mjs` | 1.1.8, 1.2.1 | Area 3.8; certs from the consumer setup; self-signed warning |
@@ -175,4 +177,3 @@ Eleven sub-phases. Their files are disjoint, so the sub-phases can run in parall
 | OQ2 | Is the runtime target of S7 reached? | 1.3.5, the caching tasks of [`04-07-ci.md`](04-07-ci.md) |
 | OQ3 | Which base image does the deferred php-nginx build from the 8.2 directory use for tests? | The deferred phase only; no task in this plan |
 | OQ4 | Is the plan directory removed when the suite lands? | 6.2 |
-| OQ5 | Do worker-lifetime contracts observe process replacement without asserting on time? | 3.7.2 confirms the design during implementation |

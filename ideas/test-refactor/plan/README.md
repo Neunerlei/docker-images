@@ -95,6 +95,7 @@ These files are historical references. The decisions and reasons are copied into
 | CI caching tasks | Blocked by the runtime measurement. `[?]` OQ2 in [`07-open-questions.md`](07-open-questions.md). |
 | Behaviours found by the phase 5 review | Become contracts only when the documentation states them. |
 | Six actionlint findings in five publish workflows (the `latest-tag` input typing) | The maintainer fixes them; then the report-only actionlint step of the test workflow becomes a gate. |
+| Product fixes of 2026-12-18 (D24, D26, D27, D29, D30) and documentation fixes (D25, D28, D31) | In progress on this branch; the contracts are aligned with each decision. |
 
 ## Terminology
 

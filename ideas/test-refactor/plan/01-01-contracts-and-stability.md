@@ -11,7 +11,7 @@ The suite has one entry point: `node tests/run.mjs`. The runner starts from the 
 | `node tests/run.mjs` | Runs the unit tier and every contract of all four builds. |
 | `node tests/run.mjs --build <name>` | Restricts the run to one build. Repeatable for several builds; a build named twice is selected once. |
 | `node tests/run.mjs --no-build` | Skips the build step. Uses the existing `nl-test/<build>:<label>` tags and fails with exit code `2` when one is missing. |
-| `node tests/run.mjs --only <pattern>` | Runs only contracts whose path relative to the repository root, whose file name, or whose declared test name matches the pattern; the same rule selects unit files. For example, `--only migrations` selects the migration contracts and the ledger. |
+| `node tests/run.mjs --only <pattern>` | Runs only contracts whose path relative to the repository root, whose file name, or whose declared test name matches the pattern; the same rule selects unit files. Several `--only` flags form a union. For example, `--only migrations` selects the migration contracts and the ledger. |
 | `node tests/run.mjs --source-image <ref>` | Overrides the base image of the run. Requires exactly one selected build. |
 | `node tests/run.mjs --image <build>=<ref>` | Uses the given reference as the image under test for that build and does not build that build. Repeatable. Each given build must be selected. |
 | `node tests/run.mjs --keep` | Keeps the containers of failed contracts for inspection; the networks of a failed contract stay. The failure output names kept containers and kept volumes separately, and kept networks under `kept networks:`. |
@@ -53,7 +53,7 @@ All Docker resources the suite creates carry the label `nl-test.suite=<label>` o
 | Consumer image | `nl-test-consumer/<slug>:<label>` | `nl-test-consumer/build-marker:local` |
 | Container | `nl-test-<label>-f<file id>-<slug>-<n>` | `nl-test-local-f0-baseline-nginx-1` |
 | Network | `nl-test-net-<label>-f<file id>-<slug>-<n>` | `nl-test-net-local-f0-resolver-1` |
-| Volume | `nl-test-vol-<file id>-<slug>-<n>` | `nl-test-vol-0-legacy-mount-1` |
+| Volume | `nl-test-vol-<file id>-<slug>` | `nl-test-vol-0-legacy-mount` |
 
 The suite never creates a tag that starts with `neunerlei/`. The suite never pushes.
 

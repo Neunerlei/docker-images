@@ -292,7 +292,7 @@ Rules for files in `legacy.d`:
 - **Function names start with `legacy_`** and are referenced nowhere outside the layer's file and its call sites.
 - **When a layer expires** (the date in its compat-notice): delete the file, delete the call site(s), and note the removal in the migration guide.
 
-A layer can also be the boot half of a mechanism that starts at build time — see the note below the table. What all layers share: they are dated, they are documented in the guide of the same name.
+A layer can also be the boot half of a mechanism that starts at build time — see the note below the table. What all layers share: they are dated, they are documented in the guide of the same name, and every layer and every guide has one migration contract, registered in the coverage ledger (`tests/contracts/migrations/registry.mjs`) — a layer cannot land without its contract.
 
 Current layers:
 
@@ -700,7 +700,26 @@ docker build --build-context common=../../_common --build-context image-common=.
 
 ## Testing
 
-The test suite is being rebuilt from scratch; the previous suite has been removed and nothing replaces it yet. This section will be rewritten together with the new suite.
+The repo ships a test suite under [`tests/`](../tests/README.md). One entry point, run from the repository root:
+
+```sh
+node tests/run.mjs
+```
+
+It builds the four images under test (`nginx`, `node-nginx`, `python-nginx`, `php-nginx`), runs the unit tier and every contract, and prints one summary. Exit codes: `0` every selected test passes, `1` at least one failed, `2` setup error. The options for day-to-day work: `--build <name>` restricts the run to one build, `--only <pattern>` runs the contracts whose path, file name, or test name contains the pattern, and `--keep` keeps the containers of failed contracts for inspection.
+
+A red contract is a disagreement between the image and its documentation: the failure names the contract, the expected value, the actual value, and one re-run command. If image and documentation disagree, the contract stays red until a human decides which side is wrong — never relax a contract to make it green.
+
+Contracts come in three kinds: **baseline contracts** (one per build; the documented boot promises of a default boot), **migration contracts** (one per `legacy.d` layer, migration guide, and breaking-change note; the coverage ledger asserts the mapping), and **feature contracts** (one per documented behaviour of the shared runtime or of one image). A behaviour change ships with its documentation and its contract: write the guide or note first, then the contract that proves it (see [Documenting Behavior Changes](#documenting-behavior-changes)).
+
+The unit tier runs the bats files of `tests/unit/` inside a throwaway image and covers the shipped bash libraries: the pure functions of `util.d/`, `common-env.sh`, the pure functions of the `legacy.d/` layers, and the per-image `image-env.sh`. It runs as part of every build's run; there is no separate flag.
+
+When to update `tests/`:
+
+-   A new documented behaviour gets a contract — a feature contract for a behaviour of the docs, a migration contract for a layer, guide, or note.
+-   A change to a stable suite surface (commands, layout, helpers, the contract anatomy) updates `tests/README.md` in the same change.
+
+Everything else — writing contracts and unit tests in detail, the compare mode and discovery diff, the warning set, testing against a downstream project — is documented in [tests/README.md](../tests/README.md).
 
 ## Debugging
 

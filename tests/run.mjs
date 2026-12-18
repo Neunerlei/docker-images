@@ -192,6 +192,13 @@ async function main() {
     }
     timings.buildMs = Date.now() - buildStart;
 
+    // The image reference the directory cleanup uses when a registered
+    // directory holds root-owned files (removeDir): the image under test of
+    // the first selected build, or its unit image. Both exist by the time a
+    // contract file's cleanup runs — the builds and the unit images precede
+    // the contracts.
+    const cleanupImage = imageRefs.get(selection[0]) ?? unitImageRefs.get(selection[0]) ?? null;
+
     // Child-process environment: the selection and the image overrides of this
     // run, so resolveTarget() inside the contract files resolves the same way
     // the runner did.
@@ -233,7 +240,7 @@ async function main() {
             NL_TEST_REGISTRY: registryByFile.get(file),
             NL_TEST_FILE_ID: String(fileIdByFile.get(file)),
           });
-          await cleanupAfterFile(result, { keep: options.keep && result.failed });
+          await cleanupAfterFile(result, { keep: options.keep && result.failed, label, image: cleanupImage });
           results.push(result);
           reportResult(result);
         })();
@@ -266,7 +273,7 @@ async function main() {
 // ---------------------------------------------------------------------------
 
 function parseArgs(argv) {
-  const options = { builds: [], images: new Map(), noBuild: false, only: null, sourceImage: null, keep: false, list: false, parallel: 1 };
+  const options = { builds: [], images: new Map(), noBuild: false, only: [], sourceImage: null, keep: false, list: false, parallel: 1 };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => {
@@ -293,7 +300,9 @@ function parseArgs(argv) {
         options.images.set(build, spec.slice(eq + 1));
         break;
       }
-      case '--only': options.only = value(); break;
+      // Repeatable: the patterns of all --only flags form a union — a file
+      // is selected when any pattern matches it.
+      case '--only': options.only.push(value()); break;
       case '--source-image': options.sourceImage = value(); break;
       case '--keep': options.keep = true; break;
       case '--list': options.list = true; break;
@@ -439,17 +448,28 @@ function selectFiles(files, headers, options, selection) {
     // --only is a plain substring match over the file name, the file's
     // repository-relative path (so "migrations" selects the migration
     // contracts and "features/common" the common feature contracts), and the
-    // declared test names.
-    const onlyMatch = options.only === null
-      || path.basename(file).includes(options.only)
-      || displayPath(file).includes(options.only)
-      || header.tests.some((testName) => testName.includes(options.only));
+    // declared test names. Repeated --only flags form a union: one matching
+    // pattern selects the file.
+    const onlyMatch = options.only.length === 0 || onlyMatches(file, options.only, header.tests);
     return buildMatch && onlyMatch;
   });
 }
 
 function displayPath(file) {
   return path.relative(REPO_ROOT, file);
+}
+
+/**
+ * The --only rule shared by the contract and the unit selection: a plain
+ * substring match over the file's repository-relative path, its file name and
+ * (when the file declares test names) each declared test name. Several
+ * --only patterns form a union — any matching pattern selects the file.
+ */
+function onlyMatches(file, patterns, testNames = []) {
+  return patterns.some((pattern) =>
+    path.basename(file).includes(pattern)
+    || displayPath(file).includes(pattern)
+    || testNames.some((testName) => testName.includes(pattern)));
 }
 
 // ---------------------------------------------------------------------------
@@ -504,15 +524,12 @@ function parseUnitHeader(file) {
 }
 
 /**
- * The --only rule for a unit file: a plain substring match over the file name
- * and its repository-relative path, the same rule selectFiles applies to the
- * contract files (bats files declare no test names, so there is no third
+ * The --only rule for a unit file: the same union rule onlyMatches applies to
+ * the contract files (bats files declare no test names, so there is no third
  * matcher).
  */
 function unitOnlyMatch(file, options) {
-  return options.only === null
-    || path.basename(file).includes(options.only)
-    || displayPath(file).includes(options.only);
+  return options.only.length === 0 || onlyMatches(file, options.only);
 }
 
 /** The (file, build) pairs the run will execute, in build order. */
@@ -778,9 +795,13 @@ function reportResult(result) {
  * networks (same sparing rule — a network is removed after its containers,
  * which the reverse iteration below guarantees) and the temporary directories
  * of consumer setups (always — the containers hold copies, the temporary files
- * are not needed for inspection).
+ * are not needed for inspection). A directory whose removal fails with EACCES
+ * or EPERM (a container wrote root-owned files into a bind-mounted setup) is
+ * emptied through a throwaway container before fs.rmSync runs again; a
+ * directory that survives both attempts is reported and left behind — a
+ * leftover directory must not mask the results of the run with a crash.
  */
-async function cleanupAfterFile(result, { keep }) {
+async function cleanupAfterFile(result, { keep, label, image }) {
   const entries = readRegistry(result.registryFile);
   // The registry is in creation order — a network is created before the
   // containers that join it, a volume before the containers that mount it —
@@ -805,9 +826,53 @@ async function cleanupAfterFile(result, { keep }) {
         process.stderr.write(`cleanup failed for ${entry.kind} ${entry.name}:\n${removal.stderr.trim()}\n`);
       }
     } else if (entry.kind === 'dir' && typeof entry.path === 'string') {
-      fs.rmSync(entry.path, { recursive: true, force: true });
+      await removeDir(entry.path, { label, image });
     }
   }
+}
+
+/**
+ * Removes one registered directory. A container can write root-owned files
+ * into a bind-mounted suite directory: removing its content then fails with
+ * EACCES or EPERM on the host. When that happens, the content is removed
+ * through a throwaway container (root, no network, the suite label — it fixes
+ * the modes and deletes the content) and fs.rmSync removes the now empty
+ * directory. A directory that survives both attempts is reported and left
+ * behind: the run must not exit 2 because of a leftover directory — its
+ * results would be masked.
+ */
+async function removeDir(dirPath, { label, image }) {
+  try {
+    fs.rmSync(dirPath, { recursive: true, force: true });
+    return;
+  } catch (error) {
+    if (error?.code !== 'EACCES' && error?.code !== 'EPERM') throw error;
+  }
+  if (image === null) {
+    reportLeftoverDir(dirPath, 'no image reference of the run is available for the container-based removal');
+    return;
+  }
+  const cleanup = await runCapture('docker', [
+    'run', '--rm', '--network', 'none',
+    '--label', `nl-test.suite=${label}`,
+    '-v', `${dirPath}:/nl-cleanup`,
+    '--entrypoint', '/bin/sh',
+    image,
+    '-c', 'chmod -R u+rwX,go+rX /nl-cleanup 2>/dev/null; rm -rf /nl-cleanup/* /nl-cleanup/.[!.]* 2>/dev/null; true',
+  ]);
+  if (cleanup.exitCode !== 0) {
+    reportLeftoverDir(dirPath, `the container-based removal failed (exit code ${cleanup.exitCode}):\n${(cleanup.stderr || cleanup.stdout).trim()}`);
+    return;
+  }
+  try {
+    fs.rmSync(dirPath, { recursive: true, force: true });
+  } catch (error) {
+    reportLeftoverDir(dirPath, `the directory could still not be removed: ${error?.message ?? error}`);
+  }
+}
+
+function reportLeftoverDir(dirPath, detail) {
+  process.stderr.write(`cleanup left the directory ${dirPath} behind (${detail}); the run continues without it.\n`);
 }
 
 function readRegistry(registryFile) {

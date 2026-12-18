@@ -30,8 +30,11 @@
 // checkout leaks the host user id and umask, and lets a chown change the
 // checkout. For a volume the helper creates the volume when it does not
 // exist, registers it for cleanup, and gives it the suite label
-// nl-test.suite=<label> and the name nl-test-vol-<file id>-<slug>-<n>
-// (01-01-contracts-and-stability.md "The label and tag namespace"). A tmpfs
+// nl-test.suite=<label> and the name nl-test-vol-<file id>-<slug>
+// (01-01-contracts-and-stability.md "The label and tag namespace"). Within
+// one contract file the same slug always maps to the same volume — a
+// contract that replaces a container and needs the same volume declares the
+// same mount again — and different slugs give different volumes. A tmpfs
 // entry mounts a tmpfs at an absolute path inside the container; a sizeBytes
 // of a positive integer bounds it. The `readOnly` spec field makes the root
 // filesystem of the container read-only (--read-only); the read-only
@@ -60,7 +63,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 // comparison below must not depend on that.
 const TEMP_ROOT = fs.realpathSync(os.tmpdir());
 const slugCounters = new Map();
-const volumeCounters = new Map();
+const volumesBySlug = new Map();
 const networkCounters = new Map();
 
 /**
@@ -307,8 +310,9 @@ function createArgs(spec, mountArgs = []) {
  * @property {string} [source] - bind: an absolute path of a directory the
  *   suite created under its temporary directory (never inside the checkout)
  * @property {string} [name] - volume: the slug of the suite volume; the helper
- *   mounts it as nl-test-vol-<file id>-<slug>-<n> and creates the volume with
- *   the suite label when it does not exist
+ *   mounts it as nl-test-vol-<file id>-<slug> and creates the volume with
+ *   the suite label when it does not exist — the same slug always resolves to
+ *   the same volume within one contract file
  * @property {string} target - the mount point inside the container
  *   (absolute; for tmpfs: the tmpfs mount point)
  * @property {number} [sizeBytes] - tmpfs: the tmpfs size bound in bytes
@@ -415,15 +419,20 @@ function assertVolumeSlug(name, index) {
 
 /**
  * Returns the suite volume for a slug, creating it with the suite label when
- * it does not exist, and registers it for cleanup. The name follows the
- * namespace table of 01-01-contracts-and-stability.md:
- * nl-test-vol-<file id>-<slug>-<n>.
+ * it does not exist, and registering it for cleanup — once, on the first call
+ * for the slug. The name follows the namespace table of
+ * 01-01-contracts-and-stability.md: nl-test-vol-<file id>-<slug>, without a
+ * counter: within one contract file the same slug always returns the same
+ * volume, so a contract that replaces a container and needs the same volume
+ * declares the same mount again; different slugs give different volumes. The
+ * volume lives for the whole contract file and is removed with the file's
+ * other registered resources.
  */
 async function ensureVolume(slug) {
+  const known = volumesBySlug.get(slug);
+  if (known !== undefined) return known;
   const label = suiteLabel();
-  const next = (volumeCounters.get(slug) ?? 0) + 1;
-  volumeCounters.set(slug, next);
-  const name = `nl-test-vol-${fileIdOf()}-${slug}-${next}`;
+  const name = `nl-test-vol-${fileIdOf()}-${slug}`;
   const inspect = await runDocker(['volume', 'inspect', name]);
   if (inspect.exitCode !== 0) {
     await dockerOrThrow(
@@ -431,6 +440,7 @@ async function ensureVolume(slug) {
       `docker volume create failed for ${name}`,
     );
   }
+  volumesBySlug.set(slug, name);
   register({ kind: 'volume', name });
   return name;
 }

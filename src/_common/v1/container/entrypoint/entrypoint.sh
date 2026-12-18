@@ -179,6 +179,12 @@ declare -g -a entrypoint_only_vars_registry=()
 declare -gA container_custom_dir_child_registry=(
     ["${CONTAINER_CUSTOM_ENV_DIR}"]=1
     ["${CONTAINER_CUSTOM_ENTRYPOINT_DIR}"]=1
+    # certs/ is documented as part of the customization skeleton
+    # (docs/common.md › "The Custom Directory": "so you can discover the
+    # available directories by looking at them") but has no dir-type template
+    # registration — the SSL step reads cert.pem/key.pem directly — so the
+    # static entry below is the only thing that scaffolds it.
+    ["${CONTAINER_CUSTOM_SSL_CERTS_DIR}"]=1
 )
 
 # --- Work data bootstrap -----------------------------------------------

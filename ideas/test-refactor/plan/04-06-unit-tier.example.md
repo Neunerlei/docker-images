@@ -3,9 +3,9 @@
 One bats file in full, runnable as written inside the throwaway image of [`04-06-unit-tier.md`](04-06-unit-tier.md). It tests `src/_common/v1/container/entrypoint/util.d/default-var.sh`, whose `default_var NAME VALUE` helper backs the whole environment pipeline.
 
 ```bash
+# shellcheck shell=bash disable=SC1091,SC2030,SC2031
 # tests/unit/default-var.bats
 # Subject: src/_common/v1/container/entrypoint/util.d/default-var.sh
-# Runs inside the throwaway image; the entrypoint is bypassed.
 
 setup() {
   # Source only the file under test. A unit test runs before any boot:

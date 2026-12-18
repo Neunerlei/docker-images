@@ -17,11 +17,15 @@ The pin is multi-arch. bats is not installed on the host, not vendored into the 
 A helper builds one throwaway image per build under test:
 
 1. `FROM <image under test>` — the image under test, tag `nl-test/<build>:<label>`.
-2. `COPY --from bats/bats:1.14.0@sha256:5322b877351fda0cc435de8c6116de7d0a2ec79d7c680132a0ef329a633bc66f /opt/bats /opt/bats`
+2. `COPY --from=bats/bats:1.14.0@sha256:5322b877351fda0cc435de8c6116de7d0a2ec79d7c680132a0ef329a633bc66f /opt/bats /opt/bats`
 3. `RUN ln -sf /opt/bats/bin/bats /usr/local/bin/bats`
 4. `COPY` of `tests/unit/` to `/nl-test/unit/` in the image.
 
-Step 3 makes the link instead of a `COPY --from` of `/usr/local/bin/bats`. `COPY --from` of a symlink copies a regular file; measured, that file fails with `env: '/usr/local/libexec/bats-core/bats': No such file or directory`; with the link, `bats --version` prints `Bats 1.14.0`. The image is tagged `nl-test-unit/<build>:<label>` and never pushed. The image is disposable; every run rebuilds it from cache.
+Step 2 uses the equals form `COPY --from=<pinned reference>`; Docker 29 rejects the space form for a reference with a digest. Step 3 makes the link instead of a `COPY --from` of `/usr/local/bin/bats`. `COPY --from` of a symlink copies a regular file; measured, that file fails with `env: '/usr/local/libexec/bats-core/bats': No such file or directory`; with the link, `bats --version` prints `Bats 1.14.0`. The image is tagged `nl-test-unit/<build>:<label>` and never pushed. The image is disposable; every run rebuilds it from cache.
+
+## The bats file header
+
+A bats file starts with a fixed header order: the shellcheck directive line, then `# tests/unit/<name>.bats`, then `# Subject: <repository path of the subject>`, then `# Builds: <build>[, <build>…]` when the file applies to some builds only. The runner reads the `# Builds:` line and passes the running build as `NL_TEST_UNIT_BUILD`. A file skips itself with the reason `build not selected for this unit file: <build>` when the build is not in its list.
 
 ## What to test
 
@@ -38,11 +42,13 @@ Files that only make sense mid-boot (steps, orchestrators) get no unit test; the
 
 ## Isolation
 
-1. One bats file per subject library. The `setup()` sources exactly that file into the test shell — nothing else, no entrypoint.
+1. One bats file per subject library. `setup()` sources the subject file. When the documented functions of the subject call sibling libraries, `setup()` sources those sibling libraries too. The node-nginx, python-nginx and php-nginx `image-env` files source `default-var.sh` and `validate-worker-lifetime.sh`. The nginx `image-env` file sources `default-var.sh` and `proxy-command.sh`; the nginx image has no worker lifetime validation. The include-pattern file of `legacy.d` sources `for-each-filtered-file-in-dir.sh`. A sibling library that is itself the subject of another bats file is replaced by a test double that records its calls. Every other file sources exactly one file.
 2. Files that expect an environment (`common-env.sh` needs `entrypoint_dir`) get it from the test's `setup()`, with paths inside the throwaway image.
 3. Every test starts with a clean variable state. bats runs each test in its own shell; the tests must not depend on execution order.
 4. State that a function writes to disk goes into a temporary directory that `setup()` creates and `teardown()` removes.
 5. A unit test never talks to Docker, never boots, never waits.
+6. Each bats file defines its own small assertion functions; this bats copy ships no assertion library. A function whose effect is an export or a mutation is called directly, never through `run`: the subshell of `run` would lose the effect.
+7. The shellcheck gate holds with a file-wide directive that disables `SC1091`, `SC2030` and `SC2031`. The reason: sources inside the image, and the isolation of the test bodies.
 
 ## Skip rules
 
@@ -61,5 +67,7 @@ If the wrapper interferes with a test anyway, the original interpreter is `/bin/
 The unit tier is part of a build's run. `node tests/run.mjs --build <name>` restricts the run to that build. The runner builds the image under test and the throwaway image first. It then runs the unit tier, and the contracts after it. There is no separate flag.
 
 The runner starts each unit file with `docker run --rm --entrypoint /usr/local/bin/bats nl-test-unit/<build>:<label> /nl-test/unit/<file>.bats`. The reason: the image command and entry point belong to the product, so the runner replaces them for the test. Exit codes follow [`01-01-contracts-and-stability.md`](01-01-contracts-and-stability.md). In CI, the unit tier runs in the same job as the build's contracts (see [`04-07-ci.md`](04-07-ci.md)).
+
+`--no-build` uses the existing `nl-test-unit/<build>:<label>` tag and exits with code `2` when it is missing. `--image <build>=<ref>` builds the throwaway image from the given reference. The summary line of the runner states unit tests and contracts separately. A selection that matches nothing at all is a setup error; a selection that matches only contracts or only unit files runs what matched.
 
 [`04-06-unit-tier.example.md`](04-06-unit-tier.example.md) shows one bats file in full.

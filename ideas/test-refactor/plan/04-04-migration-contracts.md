@@ -94,7 +94,7 @@ Rules for every migration contract:
 |---|---|
 | Note | `docs/breaking-changes/2026-12-16-apt-install-without-recommends.md` |
 | Consumer setup | None. The contract checks the documented absence and presence with `command -v` through `docker exec`. |
-| Must keep working | The documented new state: `patch` and `xauth` are absent in every build; `sq` is absent in python-nginx; `less` is present in every build (the note makes it an explicit default). The note's php-nginx package `mesa-vulkan-drivers` is not asserted: it ships no checkable binary; this is an accepted limitation in [`07-open-questions.md`](07-open-questions.md). |
+| Must keep working | The documented new state is sealed as D23. `patch` is present in every build (an explicit default dependency, as `less` is). `xauth` is absent in every build. `sq` is absent in python-nginx. `less` is present in every build. The note's php-nginx package `mesa-vulkan-drivers` is not asserted: it ships no checkable binary; this is an accepted limitation in [`07-open-questions.md`](07-open-questions.md). |
 | Promised warning | None. A breaking change promises the new state, not a warning. |
 | Contract file | `tests/contracts/migrations/2026-12-16-apt-install-without-recommends.test.mjs` |
 | Builds | All four: one sub-case per build |
@@ -105,7 +105,7 @@ Rules for every migration contract:
 |---|---|
 | Note | `docs/breaking-changes/2026-12-16-node-nginx-slim-base.md` |
 | Consumer setup | None. `command -v` checks through `docker exec`. |
-| Must keep working | The documented new state. Absent: `gcc`, `make`, `ps`, `gpg`, `convert`. Present: `node`, `npm`, `npx`, `corepack`, `yarn`, `pnpm`, `nginx`, `supervisor`, `git`, `curl`, `wget`, `openssl`, `openssh-client`, `less`, `python3`, `7zip`, `nano`, `gosu`. |
+| Must keep working | The documented new state. Absent: `gcc`, `make`, `ps`, `gpg`, `convert`. Present: `node`, `npm`, `npx`, `corepack`, `yarn`, `pnpm`, `nginx`, `supervisor`, `git`, `curl`, `wget`, `openssl`, `openssh-client`, `less`, `python3`, `7zip`, `nano`, `gosu`. `patch` stays (an explicit default dependency, decision D23); the apt contract asserts it on this build, so this contract does not repeat it. |
 | Promised warning | None. |
 | Contract file | `tests/contracts/migrations/2026-12-16-node-nginx-slim-base.test.mjs` |
 | Builds | `node-nginx` |

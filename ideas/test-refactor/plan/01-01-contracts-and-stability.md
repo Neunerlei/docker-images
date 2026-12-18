@@ -9,9 +9,9 @@ The suite has one entry point: `node tests/run.mjs`. The runner starts from the 
 | Command | Effect |
 |---|---|
 | `node tests/run.mjs` | Runs the unit tier and every contract of all four builds. |
-| `node tests/run.mjs --build <name>` | Restricts the run to one build. Repeatable for several builds. |
+| `node tests/run.mjs --build <name>` | Restricts the run to one build. Repeatable for several builds; a build named twice is selected once. |
 | `node tests/run.mjs --no-build` | Skips the build step. Uses the existing `nl-test/<build>:<label>` tags and fails with exit code `2` when one is missing. |
-| `node tests/run.mjs --only <pattern>` | Runs only contracts whose file name or test name matches the pattern. |
+| `node tests/run.mjs --only <pattern>` | Runs only contracts whose path relative to the repository root, whose file name, or whose declared test name matches the pattern; the same rule selects unit files. For example, `--only migrations` selects the migration contracts and the ledger. |
 | `node tests/run.mjs --source-image <ref>` | Overrides the base image of the run. Requires exactly one selected build. |
 | `node tests/run.mjs --image <build>=<ref>` | Uses the given reference as the image under test for that build and does not build that build. Repeatable. Each given build must be selected. |
 | `node tests/run.mjs --keep` | Keeps the containers of failed contracts for inspection. The failure output names kept containers and kept volumes separately. |
@@ -20,7 +20,7 @@ The suite has one entry point: `node tests/run.mjs`. The runner starts from the 
 
 The runner builds every selected image under test before it runs anything. `--build <name>` only restricts the selection; it is repeatable. When the run selects a unit tier, the runner also builds the throwaway image. The reason: a test against a stale image is a false pass. BuildKit's layer cache makes an unchanged rebuild cheap.
 
-`tests/run.mjs` starts one `node --test --test-reporter=tap` child process per selected contract file, parses the TAP output, and owns the summary and the exit codes. The summary lists every failure with the contract, the test name, the assertion message, and the re-run command, and every skip with its reason. Exit code `1`: any failed unit test or contract, including a contract file that fails at import. Exit code `2`: an invalid option, a failed build, a missing image with `--no-build`, or an unreadable header. Exit code `2` also: a contract header that names an unknown build, and a selection that matches no contract or no unit file. `--parallel <n>` is the number of contract files that run at the same time.
+`tests/run.mjs` starts one `node --test --test-reporter=tap` child process per selected contract file, parses the TAP output, and owns the summary and the exit codes. The summary lists every failure with the contract, the test name, the assertion message, and the re-run command, and every skip with its reason. Exit code `1`: any failed unit test or contract, including a contract file that fails at import. Exit code `2`: an invalid option, a failed build, a missing image with `--no-build`, or an unreadable header. Exit code `2` also: a contract header that names an unknown build, and a selection that matches no contract or no unit file. A unit file that fails to start (an exit code above `1`, or no TAP result) is a setup error with exit code `2`. A bats exit code `1` is a test failure. `--parallel <n>` is the number of contract files that run at the same time.
 
 Exit codes are part of the promise:
 

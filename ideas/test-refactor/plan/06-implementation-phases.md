@@ -45,6 +45,8 @@ Task tables use four columns: the dotted id, the task in imperative form, its de
 
 ## Phase 2 — Migrations and unit tier
 
+> **Status (2026-12-18):** Tasks 2a.0 to 2a.11 and 2b.1 to 2b.11 are implemented; the CI-side run is open until the maintainer pushes the branch.
+
 Two sub-phases; they touch disjoint files and can run in parallel.
 
 ### Phase 2a — Migration contracts

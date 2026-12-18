@@ -25,7 +25,7 @@ No open question blocks the start of phase 1. Each open question names the tasks
 | Who cleans up containers? | Every test; the runner sweeps leftovers; `--keep` spares failed tests' containers (D17). |
 | Does a golden tier exist? | No. The compare mode and the discovery diff replace it (D19). |
 | How is migration coverage tracked? | The coverage ledger maps every layer, guide, and note to one contract (D20). |
-| Do wrapper-bash unit tests work before any boot? | Before any boot the wrapper bash sources nothing (`/container/work/container-vars.sh` does not exist), and `exec /bin/_bash "$@"` keeps the arguments; phase 2b confirms it. |
+| Do wrapper-bash unit tests work before any boot? | Before any boot the wrapper bash sources nothing (`/container/work/container-vars.sh` does not exist), and `exec /bin/_bash "$@"` keeps the arguments. Verified on 2026-12-18 for all 48 combinations of build and unit file: the TAP results are identical when bats starts through the wrapper and when it starts through `/bin/_bash`; nothing needs the fallback. |
 
 ## Open questions
 
@@ -47,6 +47,8 @@ Observed while reading the documentation and the source. Listed for a maintainer
 4. The boot log prints the detected resolver list in the line `NGINX_RESOLVER=…`. That value depends on the machine. A contract that asserts a line with it sets `NGINX_RESOLVER` explicitly.
 5. `docker build` prints `InvalidDefaultArgInFrom` for every image: the Dockerfiles declare `ARG SOURCE_IMAGE` without a default. The warning is harmless for the suite. The fix is a change under `src/`, outside this plan.
 6. Six actionlint findings in five publish workflows (the `latest-tag` input typing). The maintainer fixes them; then the report-only actionlint step of the test workflow becomes a gate.
+7. `src/_common/v1/container/entrypoint/util.d/for-each-filtered-file-in-dir.sh`: its header says it iterates over files; the `find` call has no `-type f`, so a permissive pattern can match the starting directory and subdirectories. Every production call site uses a suffix pattern, so the difference never shows.
+8. Two informational lines go to stdout, not stderr: the stale-link notice of the dotfile bridge in `legacy.d/2026-11-12-www-data-home-directory.sh`, and the note about an inert lifetime budget in `util.d/validate-worker-lifetime.sh`. A contract that asserts one of them reads the stdout stream.
 
 ## Accepted limitations
 
@@ -85,3 +87,4 @@ Observed while reading the documentation and the source. Listed for a maintainer
 | D20 | The coverage ledger as the static check of S4. |
 | D21 | Clean room: implementers never read the former suite; only reviewers use the external copy, in phase 5. |
 | D22 | Out of scope and deferred: the 8.2 php-nginx build, other published tags, other architectures, publish gating, per-commit tags, the delivery-model change, real downstream repositories as inputs. |
+| D23 | `patch` is an explicit default dependency of every image (the default dependency list of the installer), as `less` is. The note `docs/breaking-changes/2026-12-16-apt-install-without-recommends.md` is corrected; the contract asserts the presence of `patch`. Reason: the note said `patch` was gone from all images; measured, it was gone from nginx and node-nginx only (php-nginx ships it with its base image; python-nginx keeps it through `build-essential` → `dpkg-dev` → `patch`). The maintainer decided on 2026-12-18: the images become consistent. |

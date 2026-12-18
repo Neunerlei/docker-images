@@ -8,13 +8,17 @@
 # The template rendering engine (docs/common.md › "Templating",
 # docs/contributing.md › "Template Rendering Engine"): ${VAR} substitution
 # from the exported environment, shell-native, safe against injection, with
-# the [[DEBUG_VARS]] marker for troubleshooting. The family's other files
-# (render-template.sh, render-template-string.sh, render-template-with.sh,
-# render-filtered-templates-in-dir.sh) are one-line wrappers that call
-# sibling libraries the unit isolation rules forbid sourcing (setup sources
-# exactly one shipped file), so the engine — the only file whose functions
-# work standalone — is the subject here; the wrappers are composition, and
-# their behaviour is contract territory.
+# the [[DEBUG_VARS]] marker for troubleshooting. setup sources exactly one
+# shipped file — the engine, the only file whose functions work standalone.
+# The file-write wrapper render-template-with.sh is a second subject here,
+# sourced by its own tests (not by setup): it calls nothing but the engine
+# and dirname, so its [[DEBUG_VARS]] contract — the abort must stop the
+# caller with the engine's exit code and write no output file
+# (docs/common.md › "Templating") — is observable without a dependency web.
+# The remaining wrappers (render-template.sh, render-template-string.sh,
+# render-filtered-templates-in-dir.sh) call sibling libraries the unit
+# isolation rules forbid sourcing, so they stay composition, and their
+# behaviour is contract territory.
 
 setup() {
   # Skip when the subject library is not in this image (a downstream
@@ -162,4 +166,47 @@ c=plain" ] || fail_test "expected every line preserved and substituted, actual: 
     *'${DEBUG_ONE} = alpha'*) ;;
     *) fail_test "expected the variable dump to contain the value, actual output: '${output}'" ;;
   esac
+}
+
+# render_template_with (util.d/render-template-with.sh) — the file-write
+# wrapper around the engine above.
+
+@test "render_template_with exits 1 on a [[DEBUG_VARS]] template, writes no output file and prints the dump on stderr" {
+  # docs/common.md › "Templating": [[DEBUG_VARS]] makes the entrypoint print
+  # every substitutable variable with its value and exit — the boot stops
+  # instead of continuing past an empty output file. --separate-stderr keeps
+  # the dump assertions on the stream the dump is printed to ($output would
+  # merge both streams).
+  if [ ! -e /container/entrypoint/util.d/render-template-with.sh ]; then
+    skip "subject not in image: /container/entrypoint/util.d/render-template-with.sh"
+  fi
+  source /container/entrypoint/util.d/render-template-with.sh
+  export DEBUG_WRAPPER_ONE=alpha
+  printf 'line one\n[[DEBUG_VARS]]\nline three\n' > "${NL_TEST_TMP_DIR}/fixture.tpl"
+  local output_file="${NL_TEST_TMP_DIR}/rendered.out"
+  run --separate-stderr render_template_with 'DEBUG_WRAPPER_ONE' "${NL_TEST_TMP_DIR}/fixture.tpl" "${output_file}"
+  [ "${status}" = "1" ] || fail_test "expected status: 1, actual: ${status}"
+  case "${stderr}" in
+    *"DEBUG_VARS detected in template:"*) ;;
+    *) fail_test "expected the DEBUG_VARS dump header on stderr, actual stderr: '${stderr}'" ;;
+  esac
+  case "${stderr}" in
+    *'${DEBUG_WRAPPER_ONE} = alpha'*) ;;
+    *) fail_test "expected the variable dump on stderr to contain the value, actual stderr: '${stderr}'" ;;
+  esac
+  [ ! -e "${output_file}" ] || fail_test "expected no output file to be written, found: '${output_file}'"
+}
+
+@test "render_template_with renders a template without the marker as before" {
+  if [ ! -e /container/entrypoint/util.d/render-template-with.sh ]; then
+    skip "subject not in image: /container/entrypoint/util.d/render-template-with.sh"
+  fi
+  source /container/entrypoint/util.d/render-template-with.sh
+  export DEBUG_WRAPPER_TWO=beta
+  printf 'value: ${DEBUG_WRAPPER_TWO}\n' > "${NL_TEST_TMP_DIR}/fixture.tpl"
+  local output_file="${NL_TEST_TMP_DIR}/rendered.out"
+  run render_template_with 'DEBUG_WRAPPER_TWO' "${NL_TEST_TMP_DIR}/fixture.tpl" "${output_file}"
+  [ "${status}" = "0" ] || fail_test "expected status: 0, actual: ${status}"
+  [ "$(cat "${output_file}")" = "value: beta" ] \
+    || fail_test "expected the rendered content in the output file, actual: '$(cat "${output_file}")'"
 }

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const yaml = require('yaml');
 const constants = require('./util/constants');
 const {getAllTags, parseVersionTags, resolvePartialVersion, sortVersionList, buildImageNameByArgs, buildTagFilterByArgs} = require('./util/docker-version-utils');
-const {generateBuildMatrix} = require('./util/build-matrix-generation');
+const {generateBuildMatrix, findImageCommonDir} = require('./util/build-matrix-generation');
 const child_process = require('node:child_process');
 
 /* =============================
@@ -73,6 +73,7 @@ const child_process = require('node:child_process');
 
     const sourceImageType = jobWith['source-image-type'] || '';
     const sourceImageOs = jobWith['source-image-os'] || '';
+    const sourceImageSuffix = jobWith['source-image-suffix'] || '';
     const trackedVersions = parseInt(jobWith['tracked-versions'] || '3', 10);
     const trackedPatchVersions = parseInt(jobWith['tracked-patch-versions'] || '1', 10);
     const rollingTags = typeof jobWith['rolling-tags'] === 'boolean'
@@ -108,7 +109,8 @@ const child_process = require('node:child_process');
 
     const imageFilter = buildTagFilterByArgs({
         type: sourceImageType,
-        os: sourceImageOs
+        os: sourceImageOs,
+        suffix: sourceImageSuffix
     });
 
     console.log('Using image filter for tags:', imageFilter);
@@ -158,7 +160,16 @@ const child_process = require('node:child_process');
     console.log(` - Source Image with Tag: ${buildEntry.sourceImageWithTag}`);
     console.log(` - Build Path: ${buildEntry.buildPath}`);
 
-    let commonDirPath = path.join(__dirname, '..', '..', 'src', '_common');
+    // The named build contexts of the build: the repository-wide common layer, plus the
+    // image type's shared overlay (src/<image>/_common) when the type has one. Same rule
+    // as the CI pipeline (discover-build-matrix.js): docker fails on a named context
+    // whose directory does not exist, even when the Dockerfile never references it.
+    const commonDirPath = path.join(__dirname, '..', '..', 'src', '_common');
+    const imageCommonDirPath = findImageCommonDir(imageName, imageType);
+    const buildContexts = [`common="${commonDirPath}"`];
+    if (imageCommonDirPath) {
+        buildContexts.push(`image-common="${imageCommonDirPath}"`);
+    }
 
     // Apply the same tags the CI pipeline would publish, so the local build can be tested like the published one
     const tagsToApply = [buildEntry.tag];
@@ -170,6 +181,6 @@ const child_process = require('node:child_process');
     }
     console.log('Applying tags:', tagsToApply.map(tag => `${targetImage}:${tag}`).join(', '));
 
-    const dockerBuildCommand = `cd "${buildEntry.buildPath}" && docker build ${tagsToApply.map(tag => `-t ${targetImage}:${tag}`).join(' ')} --build-context common="${commonDirPath}" --progress=plain --build-arg SOURCE_IMAGE=${buildEntry.sourceImageWithTag} .`;
+    const dockerBuildCommand = `cd "${buildEntry.buildPath}" && docker build ${tagsToApply.map(tag => `-t ${targetImage}:${tag}`).join(' ')} ${buildContexts.map(context => `--build-context ${context}`).join(' ')} --progress=plain --build-arg SOURCE_IMAGE=${buildEntry.sourceImageWithTag} .`;
     child_process.execSync(dockerBuildCommand, {stdio: 'inherit'});
 })();

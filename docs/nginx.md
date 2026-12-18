@@ -2,7 +2,7 @@
 
 Welcome to the `neunerlei/nginx` image!
 
-This is not just another NGINX container. It's a smart, self-configuring reverse proxy designed to be the central gateway for your multi-service projects. It acts as the "front door," intelligently routing traffic to your backend services based on simple, declarative environment variables.
+This is not just another NGINX container. It's a smart, self-configuring reverse proxy designed to be the central gateway for your multi-service projects. It acts as the "front door," intelligently routing traffic to your backend services based on simple, declarative environment variables. A backend does not have to be another container — a proxy service can also be a command that runs inside the proxy container itself (see [Backends inside the container](#backends-inside-the-container)).
 
 Think of this image as an "orchestrator-in-a-box" for your project. You define which services live at which paths, and the proxy automatically builds the correct routing configuration for you.
 
@@ -54,7 +54,7 @@ Run `docker-compose up`, and the proxy will automatically:
 
 The "brain" of this image is its entrypoint script. When the container starts, it detects its operating mode and configures NGINX accordingly.
 
-1. **Proxy Mode:** This is the main mode. If the script detects any `PROXY_*_CONTAINER` environment variables, it scans all of them and builds a sophisticated reverse proxy configuration.
+1. **Proxy Mode:** This is the main mode. If the script detects any `PROXY_*_CONTAINER` or `PROXY_*_COMMAND` environment variables, it scans all of them and builds a sophisticated reverse proxy configuration.
 2. **Static Mode:** If no `PROXY_*` variables are found, the image gracefully falls back to being a simple web server, serving static files from `/var/www/html/public`. This makes a single instance of the image useful for either being a gateway or a simple file server.
 
 ### Build Mode
@@ -163,15 +163,53 @@ For each service you want to proxy, you define a group of variables with a uniqu
 
 | Variable Pattern         | Description                                                                                           |
 |--------------------------|-------------------------------------------------------------------------------------------------------|
-| `PROXY_<KEY>_CONTAINER`  | **(Required)** The hostname of the backend service (usually the Docker Compose service name).         |
+| `PROXY_<KEY>_CONTAINER`  | **(Required unless `PROXY_<KEY>_COMMAND` is set)** The hostname of the backend service (usually the Docker Compose service name). Defaults to `127.0.0.1` when a command is set and this variable is empty — an explicit value wins. |
+| `PROXY_<KEY>_COMMAND`    | **(Optional)** Command line of a backend that runs **inside the container** instead of a sibling service. See [Backends inside the container](#backends-inside-the-container). |
+| `PROXY_<KEY>_STOP_WAIT_SECS` | **(Optional, with `_COMMAND`)** Seconds the backend may finish after SIGTERM (supervisor `stopwaitsecs`). Default `10`. |
 | `PROXY_<KEY>_PATH`       | The public path for this service. Default is `/`.                                                     |
 | `PROXY_<KEY>_DEST`       | **(Optional)** Rewrites the request path. `_PATH=/api` and `_DEST=/` routes `/api/users` to `/users`. |
 | `PROXY_<KEY>_PROTOCOL`   | **(Optional)** The protocol to communicate with the backend (`http` or `https`). Default is `http`.   |
-| `PROXY_<KEY>_PORT`       | **(Optional)** The internal port the backend listens on (for HTTP). Default is `80`.                  |
+| `PROXY_<KEY>_PORT`       | **(Optional)** The internal port the backend listens on (for HTTP). Default is `80`. **(Required with `PROXY_<KEY>_COMMAND`)** — an empty port aborts the boot, because nginx would otherwise proxy to port 80, which is nginx itself. |
 | `PROXY_<KEY>_HTTPS_PORT` | **(Optional)** The internal port the backend listens on (for HTTPS). Default is `443`.                |
 | `PROXY_<KEY>_BASIC_AUTH` | **(Optional)** Enables basic auth for **only this service's location**. Format: `username clear-password`. See [Basic Authentication](#basic-authentication). |
 | `PROXY_<KEY>_BASIC_AUTH_1..n` | **(Optional)** Adds additional users to this service's basic auth, e.g. `PROXY_API_BASIC_AUTH_2="user2 pass2"`. |
 | `PROXY_<KEY>_BASIC_AUTH_REALM` | **(Optional)** The realm name shown in the browser's login dialog for this service. Default is `Restricted`. |
+
+### Backends inside the container
+
+A proxy key with a `PROXY_<KEY>_COMMAND` does not point at a sibling service: the command is a backend that runs **inside the proxy container itself**, supervised by the image, while NGINX keeps running in proxy mode in front of it. This replaces the hand-rolled supervisor program template (copied into `/container/templates/supervisor/conf.d/`) that projects with a self-contained binary (Rust, Go, …) used before — the full setup recipe lives in [Suggested setup](./suggested-setup-and-usage.md#compiled-binaries-on-the-nginx-image).
+
+* Any `PROXY_*_COMMAND` variable in the container environment selects proxy mode, exactly like `PROXY_*_CONTAINER`. The mode is decided from the container environment only, before custom env files load: a command that arrives only through `/container/custom/env/` does not switch the image into proxy mode — and outside proxy mode it has no effect (no defaults, no validation, no program). In a container that is already in proxy mode because of another proxy variable in its environment, such a command is supervised like any other proxy variable from an env file.
+* Supervisor runs the command as `www-data` (`gosu www-data <command>`), as a program named `proxy-<key>` with the key in lowercase — key `APP` becomes program `proxy-app`, rendered to `/etc/supervisor/conf.d/proxy-app.conf`. One program per key that has a command; several keys may have commands. The program autostarts and autorestarts (`startsecs=5`, `startretries=3`), its stdout/stderr goes to the container log, and it starts after nginx (no priority).
+* `PROXY_<KEY>_CONTAINER` defaults to `127.0.0.1` when a command is set and the variable is empty; an explicit value wins. `PROXY_<KEY>_PORT` is required then — an empty port aborts the boot (exit 1) with an error naming both variables, because nginx would otherwise proxy to port 80, which is nginx itself. nginx talks to the backend at `<PROXY_<KEY>_CONTAINER>:<port>`, which is `127.0.0.1:<port>` unless `PROXY_<KEY>_CONTAINER` is set.
+* `PROXY_<KEY>_STOP_WAIT_SECS` (default `10`) is rendered as the program's `stopwaitsecs`: how long the backend may finish after SIGTERM. It must be a plain integer without leading zeros — anything else aborts the boot with a named error.
+* Two more boot-time checks abort with a named error (exit 1): command keys that differ only in case (`PROXY_APP_COMMAND` and `PROXY_App_COMMAND` — both would become the program `proxy-app`), and a command containing a line break (the program file is rendered line by line).
+* Docker sends `SIGKILL` 10 seconds after `SIGTERM` by default, so `stop_grace_period` must be raised **above** `PROXY_<KEY>_STOP_WAIT_SECS`, or the graceful stop never takes effect.
+* A `%` in the command is passed through literally — the image escapes it to `%%` for supervisor's `%(name)s` interpolation — so commands like `date +%s` work as written.
+* The command is used exactly as written — the only change the image makes is the `%` escape for supervisor (see above); no `${VAR}` is replaced at boot. Supervisor starts the command without a shell (through `gosu`), so `${VAR}`, pipes and glob patterns are not expanded either. A project that needs shell features wraps the command in `sh -c '...'`, and the shell then expands at run time using the container's environment.
+* This is not a separate mode: nginx stays on, and `CONTAINER_MODE` remains `proxy`. Everything else about the key is unchanged proxy-mode behavior — location path, per-service snippets in `custom/nginx/proxy/<key>.*.conf`, per-service basic auth, timeouts and `MAX_UPLOAD_SIZE`.
+* State the backend writes to belongs in a volume listed in `USER_OWNED_DIRECTORIES` (replaces hand-rolled chown hooks in `custom/entrypoint/`). Read-only root filesystems are supported — the program file is rendered into `/container/work`.
+
+```yaml
+services:
+  proxy:
+    image: neunerlei/nginx:latest
+    ports:
+      - "80:80"
+    # Above PROXY_APP_STOP_WAIT_SECS, or Docker kills the container first.
+    stop_grace_period: 45s
+    volumes:
+      - app_state:/data
+    environment:
+      # The backend runs inside this container; nginx proxies / to it.
+      - PROXY_APP_COMMAND=/usr/local/bin/my-app --listen 8080
+      - PROXY_APP_PORT=8080
+      - PROXY_APP_STOP_WAIT_SECS=30
+      # Directory the backend writes into, created and owned by www-data.
+      - USER_OWNED_DIRECTORIES=/data
+volumes:
+  app_state: {}
+```
 
 ### **Project Base Path in Proxy Mode**
 

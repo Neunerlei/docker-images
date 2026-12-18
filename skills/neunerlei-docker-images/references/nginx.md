@@ -4,7 +4,7 @@ Not an app runtime: a standalone NGINX that either reverse-proxies to sibling co
 
 ## Modes
 
-- **proxy** (main mode): any `PROXY_*_CONTAINER` variable present → builds one `location` block per service key. Project base path supported via `DOCKER_PROJECT_PATH` (combined with each service path).
+- **proxy** (main mode): any `PROXY_*_CONTAINER` or `PROXY_*_COMMAND` variable present → builds one `location` block per service key. Project base path supported via `DOCKER_PROJECT_PATH` (combined with each service path).
 - **static** (fallback, no `PROXY_*` vars): serves files from `NGINX_DOC_ROOT` (`/var/www/html/public`). Ships a default `index.html` — mount your own files to replace it.
 
 No build mode: this image deliberately ignores it — its variable step always sets `proxy`/`static`, and there is no build-time-only configuration (see `docs/nginx.md` → Build Mode).
@@ -17,11 +17,13 @@ Define a group per service with a unique key (`FRONTEND`, `API`, …):
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `PROXY_<KEY>_CONTAINER` | yes | — | Hostname of the backend (usually the Compose service name). |
+| `PROXY_<KEY>_CONTAINER` | yes, unless `_COMMAND` is set | `127.0.0.1` with `_COMMAND` | Hostname of the backend (usually the Compose service name); an explicit value wins. |
+| `PROXY_<KEY>_COMMAND` | no | — | Command line of a backend running INSIDE the container (supervisor program `proxy-<key>` as `www-data`) — see below. |
+| `PROXY_<KEY>_STOP_WAIT_SECS` | no | `10` | With `_COMMAND`: seconds the backend may finish after SIGTERM (`stopwaitsecs`). Plain integer without leading zeros — anything else aborts the boot. |
 | `PROXY_<KEY>_PATH` | no | `/` | Public path for this service. |
 | `PROXY_<KEY>_DEST` | no | — | Rewrite target. `_PATH=/api` + `_DEST=/` routes `/api/users` → `/users`. |
 | `PROXY_<KEY>_PROTOCOL` | no | `http` | Backend protocol. |
-| `PROXY_<KEY>_PORT` | no | `80` | Backend HTTP port. |
+| `PROXY_<KEY>_PORT` | no (required with `_COMMAND`) | `80` | Backend HTTP port. With `_COMMAND` an empty port aborts the boot (nginx would proxy to port 80 — itself). |
 | `PROXY_<KEY>_HTTPS_PORT` | no | `443` | Backend HTTPS port. |
 | `PROXY_<KEY>_BASIC_AUTH` | no | — | Basic auth for only this service's location: `username clear-password`. |
 | `PROXY_<KEY>_BASIC_AUTH_1..n` | no | — | Additional users for this service. |
@@ -40,6 +42,28 @@ proxy:
 ```
 
 Backends are addressed via `proxy_pass $upstream` (dynamic name) → resolution runs through the auto-detected NGINX resolver on every request; in Kubernetes backend names must be FQDNs (see SKILL.md → NGINX DNS resolution).
+
+## Backends inside the container
+
+`PROXY_<KEY>_COMMAND` runs a backend INSIDE the container instead of proxying to a sibling service — nginx stays on in front of it, `CONTAINER_MODE` remains `proxy`. Supervisor runs the command as `www-data` (`gosu`) as program `proxy-<key>` (key in lowercase: `APP` → program `proxy-app`, file `/etc/supervisor/conf.d/proxy-app.conf`); one program per key with a command, several keys allowed; autostart/autorestart, output in the container log, starts after nginx.
+
+- Any `PROXY_*_COMMAND` in the container environment selects proxy mode, exactly like `PROXY_*_CONTAINER` — the mode is decided from the container environment only, before `custom/env/*` loads: a command arriving only through an env file does not switch the image into proxy mode, and outside proxy mode it has no effect (no defaults, no validation, no program); in a container already in proxy mode via another proxy variable in its environment, it is supervised like any proxy variable from an env file.
+- `PROXY_<KEY>_PORT` is required then: an empty port aborts the boot with an error naming both variables (nginx would otherwise proxy to port 80, which is nginx itself). nginx talks to the backend at `<PROXY_<KEY>_CONTAINER>:<port>` — `127.0.0.1:<port>` unless `PROXY_<KEY>_CONTAINER` is set.
+- `PROXY_<KEY>_STOP_WAIT_SECS` (default `10`) is the supervisor `stopwaitsecs` — plain integer without leading zeros, anything else aborts the boot with a named error. Raise `stop_grace_period` above it, or Docker SIGKILLs the container first.
+- Two more boot-time checks abort the boot (exit 1, named error): command keys that differ only in case (`PROXY_APP_COMMAND` and `PROXY_App_COMMAND` — both would become the program `proxy-app`) and a command containing a line break (the program file is rendered line by line).
+- A `%` in the command passes through literally (the image escapes it to `%%` for supervisor's `%(name)s` interpolation) — `date +%s` works as written.
+- The command is used exactly as written — the only change the image makes is the `%` escape for supervisor (see above); no `${VAR}` is replaced at boot. Supervisor starts it without a shell (through `gosu`), so `${VAR}`, pipes and glob patterns are not expanded either — a command needing shell features is wrapped in `sh -c '...'`, which then expands at run time using the container's environment.
+- Everything else about the key stays proxy behavior (path, `nginx/proxy/<key>.*.conf` snippets, basic auth, timeouts, `MAX_UPLOAD_SIZE`). State the backend writes to → a volume in `USER_OWNED_DIRECTORIES` (replaces chown hooks in `custom/entrypoint/`). Read-only root filesystems are supported — the program file renders into `/container/work`.
+
+```yaml
+proxy:
+  image: neunerlei/nginx:latest
+  stop_grace_period: 45s   # above PROXY_APP_STOP_WAIT_SECS, or Docker kills first
+  environment:
+    - PROXY_APP_COMMAND=/usr/local/bin/my-app --listen 8080
+    - PROXY_APP_PORT=8080
+    - PROXY_APP_STOP_WAIT_SECS=30
+```
 
 ## Static mode
 

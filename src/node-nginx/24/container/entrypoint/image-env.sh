@@ -39,6 +39,26 @@ image_env_defaults() {
     default_var NODE_SERVICE_PORT "3000"
     default_var NODE_WORKER_PROCESS_COUNT "1"
     default_var NODE_WORKER_STOP_WAIT_SECS "10"
+
+    # Worker lifetime recycling (opt-in, default off; shared feature, see
+    # util.d/validate-worker-lifetime.sh and bin/limit-worker-lifetime).
+    # Minutes; 0 keeps the wrapper in its exec pass-through — no wrapper
+    # process, nothing observable changes. The grace period deliberately
+    # reuses NODE_WORKER_STOP_WAIT_SECS, the same budget supervisor's
+    # stopwaitsecs uses.
+    default_var NODE_WORKER_MAX_LIFETIME "0"
+    default_var NODE_WORKER_MAX_LIFETIME_JITTER "0"
+
+    # Generic internal view of the worker-recycling knobs (read-only,
+    # CONTAINER_MODE-style): the worker-mode supervisor template and
+    # bin/limit-worker-lifetime consume the generic names, so every image
+    # renders the identical command line. Plain idempotent exports
+    # recomputed on every pass — a namespaced value from a custom env file
+    # propagates, a value set directly on the generic is always overwritten.
+    export WORKER_MAX_LIFETIME="${NODE_WORKER_MAX_LIFETIME}"
+    export WORKER_MAX_LIFETIME_JITTER="${NODE_WORKER_MAX_LIFETIME_JITTER}"
+    export WORKER_STOP_WAIT_SECS="${NODE_WORKER_STOP_WAIT_SECS}"
+
     default_var NODE_ENV "${ENVIRONMENT}"
 
     # The server.js probe: if NODE_WEB_COMMAND is still empty, the mode is
@@ -57,8 +77,12 @@ image_env_defaults() {
 
 # Checks that only make sense on the FINAL values — running them here (after
 # all env files loaded) is what makes a NODE_WEB_COMMAND from a custom env
-# file actually work in web mode.
+# file actually work in web mode. The worker lifetime recycling knobs are
+# validated via the shared helper (one home for the shape and the 9-digit
+# cap; the error message still names this runtime's variable).
 image_env_validate() {
+    validate_worker_lifetime_vars NODE
+
     if [ "${CONTAINER_MODE}" = "worker" ]; then
         if [ -z "${NODE_WORKER_COMMAND}" ]; then
             # Theoretically, if used correctly, this should never happen, because if the NODE_WORKER_COMMAND is not set,

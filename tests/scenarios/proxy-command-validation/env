@@ -1,0 +1,4 @@
+# Missing on purpose: PROXY_APP_PORT. A command without a port would proxy
+# to port 80 — nginx itself — so the boot must abort with exit 1 and name
+# both variables (see scenario.conf).
+PROXY_APP_COMMAND=python3 /nl-backend/server.py 8081

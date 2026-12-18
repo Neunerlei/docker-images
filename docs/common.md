@@ -43,7 +43,7 @@ All rendered configuration lives in `/container/work/` (see [Running on a Read-O
 | `web` | Default | NGINX serves your app (PHP-FPM / Node / Gunicorn / static files behind it). |
 | `worker` | A `<RUNTIME>_WORKER_COMMAND` is set (e.g. `PHP_WORKER_COMMAND`) | The web server is disabled; Supervisor runs your command. See [Worker Mode](#worker-mode). |
 | `build` | A `RUN init-build-env` step in a Dockerfile | Full environment setup, services skipped. See [Build Mode](#build-mode). |
-| `proxy` / `static` | nginx image only | Any `PROXY_*_CONTAINER` variable present → `proxy`, otherwise `static`. See the [nginx documentation](./nginx.md#proxy-mode-in-depth). |
+| `proxy` / `static` | nginx image only | Any `PROXY_*_CONTAINER` or `PROXY_*_COMMAND` variable present → `proxy`, otherwise `static`. See the [nginx documentation](./nginx.md#proxy-mode-in-depth). |
 
 The mode also drives the filename markers `mode-web`, `mode-worker`, `mode-build`, `mode-proxy` and `mode-static`.
 
@@ -221,10 +221,13 @@ Every process running as `www-data` (supervisor services with `user=www-data`, `
 - **Legacy dotfiles under `/var/www`** (the old www-data home: `.npmrc`, `.ssh`, `.gitconfig`, `.composer`, `.netrc`, …) are bridged into the new home as symlinks at boot, with a deprecation warning — move them to the new home when you can. Note: writes through a bridged entry still land in `/var/www`, which is unwritable on read-only systems (as before).
 - Custom supervisor programs that use `user=www-data` should add `environment=HOME="${CONTAINER_WWW_DATA_HOME_DIR}"` to their program section — supervisor's `user=` switches only the uid. Processes launched via `gosu` (and php-fpm workers) derive `HOME` from the www-data passwd entry automatically and need nothing.
 
-## Behavior Changes (Migration Notes)
+## Behavior Changes
 
-Breaking or behavior-changing releases are documented in [`docs/migration/`](./migration/), one file per change, each prefixed with the release date (`YYYY-MM-DD-…`). Current transitions:
+Breaking or behavior-changing releases are documented in one dated file per change (`YYYY-MM-DD-…`), in one of two places:
 
+**[Migration guides](./migration/)** — changes that will probably affect some users: something in your setup has to change. They get a migration period — the images ship a dated compatibility layer, and it holds until the date in the guide. Current transitions:
+
+- [2026-12-17: python-nginx Without a Compiler](./migration/2026-12-17-python-nginx-without-compiler.md) — the C/C++ toolchain in python-nginx is deprecated and removed on 2027-12-17; a build step that compiles from source is told so at build time and at every container start — install `build-essential` in the stage that compiles
 - [2026-11-12: Build Mode Marker and RUN Variables](./migration/2026-11-12-build-mode-marker-and-variables.md) — builder-stage-only build mode, variables for later `RUN` steps fixed
 - [2026-11-12: Exact Command Arguments](./migration/2026-11-12-exact-command-arguments.md) — exact argv execution, single-string deprecation fallback
 - [2026-11-12: www-data Home Directory](./migration/2026-11-12-www-data-home-directory.md) — the home move and its dotfile bridge, npm/composer cache paths
@@ -232,6 +235,12 @@ Breaking or behavior-changing releases are documented in [`docs/migration/`](./m
 - [2026-11-17: Environment Pipeline Reordering](./migration/2026-11-17-environment-pipeline.md) — env-file values now reach derived variables (upload limits, `APP_ENV` family, HTTPS, …); `step.d/015-image-vars.sh`/`017-custom-env.sh` replaced by `image-env.sh` + the step 015 orchestrator
 
 One behavior change without its own guide: gunicorn's supervisor stop wait rises from 10s to `GUNICORN_GRACEFUL_TIMEOUT + 10` (default 40s, python-nginx) — see `GUNICORN_STOP_WAIT_SECS` in [python-nginx.md](./python-nginx.md).
+
+**[Breaking changes](./breaking-changes/)** — changes that should normally not affect you, unless your project does something really special. There is no migration period; each note says what changed, who is affected and how to fix it. Current changes:
+
+- [2026-12-16: node-nginx on the slim base](./breaking-changes/2026-12-16-node-nginx-slim-base.md) — no compiler toolchain, no imagemagick/mercurial/subversion, no `ps`/`gpg`; install what a step needs in that stage
+- [2026-12-16: Packages Are Installed Without Recommends](./breaking-changes/2026-12-16-apt-install-without-recommends.md) — images contain only the packages they list plus hard dependencies: php-nginx loses `mesa-vulkan-drivers`, all images lose `patch` and `xauth`; python-nginx keeps its C/C++ toolchain (deprecated, see the [migration guide](./migration/2026-12-17-python-nginx-without-compiler.md))
+- [2026-12-16: php-nginx Without the WebP Tools](./breaking-changes/2026-12-16-php-nginx-without-webp-tools.md) — the `webp` command-line tools (`cwebp`, `dwebp`, `webpmux`, …) are no longer preinstalled (≈ 280 MB of OpenGL/Mesa/LLVM dependencies); gd keeps WebP support; install `webp` in your own base stage if you call the tools
 
 ## Customizing the Container
 
@@ -355,6 +364,7 @@ Loading conditions live in filenames, so a directory listing shows what will loa
 Anything in `/container/bin` is callable as a shell command — works on read-only filesystems, no Dockerfile changes needed.
 
 - **`reload-supervisor`** — apply changed configs without a container restart: `docker exec my-container reload-supervisor` (runs `supervisorctl restart all`).
+- **`limit-worker-lifetime`** — opt-in worker recycling: run a command under a lifetime budget (minutes) with TERM/grace/KILL semantics; without a budget it `exec`s the command unchanged. See [Worker lifetime recycling](#worker-lifetime-recycling).
 
 The runtime images add their own commands (env-wrapped CLIs like `php`, `python`/`pip` and `node` — see the image docs).
 
@@ -374,6 +384,45 @@ environment:
   - PHP_WORKER_COMMAND=php /var/www/html/artisan queue:work
   - PHP_WORKER_STOP_WAIT_SECS=90
 ```
+
+### Worker lifetime recycling
+
+Long-running workers built on native libraries (onnxruntime, tesseract, numpy, lxml, …) ratchet their RSS up to the historical peak working set and never give it back: the garbage collector frees the objects, but the native allocators keep the freed pages cached in their arenas. A process exit is the only reliable way to return that memory to the OS. Web mode has always had recycling knobs for this (`pm.max_requests`, `GUNICORN_MAX_REQUESTS`); worker mode now gets the same escape hatch as a time budget.
+
+Set `<RUNTIME>_WORKER_MAX_LIFETIME` (minutes) and the worker command runs under the `limit-worker-lifetime` utility: a timer arms for the budget plus a random `<RUNTIME>_WORKER_MAX_LIFETIME_JITTER` spread, and on expiry the worker gets `SIGTERM`, then `SIGKILL` after the grace period (which is `*_WORKER_STOP_WAIT_SECS` — there is deliberately no third timeout variable), and the wrapper exits 0 so Supervisor's `autorestart` boots a fresh worker. A crash keeps its own exit code — exit 0 in the Supervisor log is the recycling, anything else is a crash exactly as before. With the budget unset (`0`), the wrapper replaces itself with the command (`exec`), so the process tree, signal handling and exit codes stay byte-identical to an unwrapped boot.
+
+**When recycling is safe — the criterion, not a presumption.** A timer-triggered kill is only safe when the worker's durable state lives outside the process **and** interrupted work is retried by an external system — a queue broker with retries, Temporal, a scheduler that re-runs jobs. Workers that hold state in memory (counters, caches, in-flight sessions) must **not** enable it: the kill lands at an arbitrary moment in the middle of that state's life. Framework workers that already have the knob in-app (Laravel's `queue:work --max-time`, for example) should keep using it — the framework knows its own safe points.
+
+**A blunt backstop.** The timer cannot see a safe moment, only a budget. If your application knows its own safe points (between jobs, after a drain), prefer in-app self-recycling and leave these variables unset — this knob exists for workers that can't see their safe points.
+
+**Example: four file-converter workers, recycled once a day at staggered times**
+
+```yaml
+services:
+  converter-worker:
+    image: neunerlei/python-nginx:latest
+    restart: unless-stopped
+    volumes:
+      - ./your-python-project:/var/www/html
+    environment:
+      - PYTHON_WORKER_COMMAND=python task.py
+      # Recycle each worker after 24h plus up to 1h of random spread,
+      # so the four processes never recycle in lockstep.
+      - PYTHON_WORKER_MAX_LIFETIME=1440
+      - PYTHON_WORKER_MAX_LIFETIME_JITTER=60
+      - PYTHON_WORKER_PROCESS_COUNT=4
+```
+
+Both values are validated at boot: anything but a plain integer (negative, decimal, leading zeros, more than 9 digits) aborts the startup with a named error. Setting a budget without `<RUNTIME>_WORKER_COMMAND` does nothing — it does not enable worker mode; the boot logs an informational note.
+
+The wrapper itself is plain bash (`/container/bin/limit-worker-lifetime`) and language-agnostic — it wraps whatever command it is given, from any image that has a worker mode, and any custom Supervisor program can call it directly:
+
+```ini
+[program:temporal-worker]
+command=gosu www-data limit-worker-lifetime --lifetime 1440 --jitter 60 -- python task.py
+```
+
+The images with a worker mode also expose a read-only, derived internal view of these knobs (`WORKER_MAX_LIFETIME`, `WORKER_MAX_LIFETIME_JITTER`, `WORKER_STOP_WAIT_SECS`) so every worker-mode Supervisor config renders the identical command line — set the namespaced `<RUNTIME>_*` variables, the generics are managed by the entrypoint.
 
 ## Build Mode
 

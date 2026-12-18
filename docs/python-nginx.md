@@ -95,7 +95,9 @@ This image is configured almost entirely through environment variables. This all
 | **Python Worker Mode**        |                                                                                                                                                                                       |                                      |
 | `PYTHON_WORKER_COMMAND`       | The command to execute in worker mode. **Setting this enables worker mode.**                                                                                                          |                                      |
 | `PYTHON_WORKER_PROCESS_COUNT` | The number of worker processes to run (`numprocs` in Supervisor).                                                                                                                     | `1`                                  |
-| `PYTHON_WORKER_STOP_WAIT_SECS`| The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor).                                               | `10`                                 |
+| `PYTHON_WORKER_STOP_WAIT_SECS`| The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor). Doubles as the grace period for lifetime recycling.               | `10`                                 |
+| `PYTHON_WORKER_MAX_LIFETIME`  | Recycle the worker after this many minutes to return memory the native allocators keep hoarding; `0` disables (the wrapper exec-passes through, nothing changes). Identical across all images with a worker mode. See [Worker Lifetime Recycling](#worker-lifetime-recycling). | `0` |
+| `PYTHON_WORKER_MAX_LIFETIME_JITTER` | Random extra minutes (0–N) added to the budget so `PYTHON_WORKER_PROCESS_COUNT > 1` workers don't recycle in lockstep.                                                                  | `0`                                 |
 
 ### ENVIRONMENT, `APP_ENV`, and `FLASK_ENV` Derivation
 
@@ -189,11 +191,41 @@ services:
 
 > **Note:** Because the venv's `python` and `pip` are on the `PATH`, you can reference them directly in your worker commands without specifying the full `/opt/venv/bin/python` path.
 
+### Worker Lifetime Recycling
+
+`PYTHON_WORKER_MAX_LIFETIME` (minutes, `0` = off) recycles the worker after a budget plus a random `PYTHON_WORKER_MAX_LIFETIME_JITTER` spread — the memory-ratchet escape hatch for workers on native libraries. The safety criterion, the blunt-backstop caveat and the example live in the shared documentation (this feature is identical across all images with a worker mode).
+
+See [Worker lifetime recycling](./common.md#worker-lifetime-recycling) in the shared documentation for when recycling is safe, the shutdown ladder and the multi-process example.
+
 ### Automatic Container Restart on Fatal Failures
 
 All services run under Supervisor; a process reaching `FATAL` exits the whole container so a dead worker never hides inside a healthy-looking container.
 
 See [Supervisor and Fatal Failures](./common.md#supervisor-and-fatal-failures) in the shared documentation for the full explanation.
+
+## Compiling Packages From Source (Deprecated)
+
+The image contains a C/C++ toolchain (`gcc`, `g++`, `make`, …) that nothing in the image itself uses. It exists for one case only: `pip install` (or `uv`, `poetry`, …) of a package that has no wheel for the platform and has to be compiled.
+
+It is **deprecated and will be removed on 2027-12-17**. Until then it keeps working, and the compilers are wrapped so that a build relying on them says so. The first compile in a build step records the package and prints a warning into the build log, as far as the build tool passes the compiler's output through:
+
+```
+[DEPRECATION] A package is being compiled from source (gcc, package: <name>).
+[DEPRECATION] Build step: <the RUN command>
+[DEPRECATION] This image ships a compiler only until 2027-12-17 — after that, this build step fails.
+```
+
+Every container start of such an image repeats it, because that channel always works: `[ENTRYPOINT] Warning: a build step of this image compiled '<name>' from source …`.
+
+Install the compiler where it is needed instead, in the stage that compiles:
+
+```dockerfile
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+`build-essential` is enough — the image's own Python ships its headers. Installs from wheels are not affected and show no warning. Details: [2026-12-17: python-nginx Without a Compiler](./migration/2026-12-17-python-nginx-without-compiler.md).
 
 ## Build Mode at a Glance
 
@@ -210,6 +242,12 @@ The following helper commands are available inside every container at runtime.
 `reload-supervisor` applies changed configs without a container restart.
 
 See [Utility Commands](./common.md#utility-commands) in the shared documentation.
+
+### `limit-worker-lifetime`
+
+`limit-worker-lifetime [--lifetime MINUTES] [--jitter MINUTES] [--grace SECONDS] -- <command>` runs `<command>` and recycles it once the lifetime budget expires. With `--lifetime 0` (the default in worker mode) it replaces itself with the command — no wrapper process, no difference. Worker mode calls it automatically; custom Supervisor programs can call it directly.
+
+See [Worker lifetime recycling](./common.md#worker-lifetime-recycling) in the shared documentation.
 
 ## Advanced Customization: Templating and Overrides
 

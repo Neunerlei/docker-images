@@ -1,0 +1,29 @@
+# Worker commands, one per runtime (the image's own variable name; the
+# others are inert extra env). Each is a TERM-aware idler that prints the
+# shared marker WORKER-TERM-RECEIVED on SIGTERM — the docker stop test at the
+# end of expect.bats proves the wrapper RELAYED the stop signal to the child
+# (a relay-breaking wrapper would leave the child without a TERM, and the
+# marker would never print).
+#
+# The lifetime budget (minutes) and the jitter spread are the knobs under
+# test, set for every runtime. 1440 + up to 600: the workers stay up for a
+# day — no recycle fires while the scenario observes them.
+#
+# Synthetic throwaway values throughout; nothing here is a credential.
+
+PYTHON_WORKER_COMMAND=python -u -c 'import signal, sys, time; signal.signal(signal.SIGTERM, lambda s, f: (print("WORKER-TERM-RECEIVED", flush=True), sys.exit(0))); time.sleep(3600)'
+
+PHP_WORKER_COMMAND=php -d error_reporting=0 -r 'pcntl_signal(SIGTERM, function () { print("WORKER-TERM-RECEIVED\n"); exit(0); }); while (true) { pcntl_signal_dispatch(); sleep(3600); }'
+
+NODE_WORKER_COMMAND=node -e 'process.on("SIGTERM", () => { console.log("WORKER-TERM-RECEIVED"); process.exit(0); }); setInterval(() => {}, 3600000);'
+
+PYTHON_WORKER_MAX_LIFETIME=1440
+PYTHON_WORKER_MAX_LIFETIME_JITTER=600
+PHP_WORKER_MAX_LIFETIME=1440
+PHP_WORKER_MAX_LIFETIME_JITTER=600
+NODE_WORKER_MAX_LIFETIME=1440
+NODE_WORKER_MAX_LIFETIME_JITTER=600
+
+PYTHON_WORKER_PROCESS_COUNT=2
+PHP_WORKER_PROCESS_COUNT=2
+NODE_WORKER_PROCESS_COUNT=2

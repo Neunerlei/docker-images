@@ -19,7 +19,13 @@ RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
     --env-wrap "/usr/local/bin/node" \
     --user-owned-dir "/usr/local/lib/node_modules" \
     --www-data-wrap "/usr/local/bin/npm" \
-    --www-data-wrap "/usr/local/bin/pnpm"
+    --www-data-wrap "/usr/local/bin/pnpm" \
+    --add-dependency "wget"
+    # The base is the SLIM node image (node:<version>-<codename>-slim): no
+    # compilers, no imagemagick/mercurial/subversion, no procps. wget came with
+    # the former full base and is asked for often enough to ship it explicitly.
+    # Anything else a project needs belongs in its own base stage (see the
+    # breaking-change note for the slim switch).
 
 # Load image specific files.
 # --chmod makes the copied modes independent of the checkout umask: COPY
@@ -39,11 +45,14 @@ COPY --chown=www-data:www-data --chmod=u=rwX,go=rX src /var/www/html
 SHELL ["/bin/bash", "-c"]
 WORKDIR /var/www/html
 
-# Prepare the global node_modules directory so www-data can install global
-# packages. The npm cache no longer needs a dedicated directory: npm writes
-# it into the www-data home (/container/work/www-data-home) on demand.
-RUN mkdir -p /usr/local/lib/node_modules \
-    && chown -R www-data:www-data /usr/local/lib/node_modules
+# The global node_modules directory is created and handed to www-data by the
+# installer (--user-owned-dir above), so www-data can install global packages
+# — there is nothing left to do here. Do NOT re-chown it in a separate RUN
+# step: a chown over files of an earlier layer copies every file into the new
+# layer (322 MB with pnpm) and splits pnpm's hard-linked command names into
+# separate copies of the executable. The npm cache needs no dedicated
+# directory either: npm writes it into the www-data home
+# (/container/work/www-data-home) on demand.
 
 # Remove the "node" user, so we do not create conflicts with www-data
 RUN userdel -r node || true

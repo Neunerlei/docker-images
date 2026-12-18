@@ -1,0 +1,19 @@
+# The crashers: exit with code 7 immediately, every start. The wrapper must
+# hand that exact code to supervisor — a wrapper that swallowed or remapped
+# crash codes would break the crash-restart contract (and the FATAL takedown
+# below could never trigger through it).
+#
+# Synthetic throwaway values throughout; nothing here is a credential.
+
+PYTHON_WORKER_COMMAND=python -u -c 'import sys; print("WORKER-CRASH-7", flush=True); sys.exit(7)'
+
+PHP_WORKER_COMMAND=php -r 'print("WORKER-CRASH-7\n"); exit(7);'
+
+NODE_WORKER_COMMAND=node -e 'console.log("WORKER-CRASH-7"); process.exit(7);'
+
+PYTHON_WORKER_MAX_LIFETIME=1440
+PYTHON_WORKER_MAX_LIFETIME_JITTER=0
+PHP_WORKER_MAX_LIFETIME=1440
+PHP_WORKER_MAX_LIFETIME_JITTER=0
+NODE_WORKER_MAX_LIFETIME=1440
+NODE_WORKER_MAX_LIFETIME_JITTER=0

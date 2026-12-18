@@ -12,6 +12,8 @@ A collection of Docker images; optimized for production use with common extensio
 - **[php (deprecated)](docs/php.md)**: PHP-FPM only (without NGINX) (legacy, deprecated since PHP 8.4)
 - **[python-nginx](docs/python-nginx.md)**: Python in a box with NGINX as reverse proxy
 - **[common](docs/common.md)**: Concepts shared by all images (entrypoint, modes, customization, read-only/Kubernetes)
+- **[migration](docs/migration/)**: Behavior changes that will probably affect some users — with a migration period and dated compatibility layers
+- **[breaking-changes](docs/breaking-changes/)**: Behavior changes that should normally only affect projects doing something really special — what changed, who is affected, how to fix it
 - **[suggested-setup-and-usage](docs/suggested-setup-and-usage.md)**: A recommended project setup around the images — multi-target Dockerfile, dev/prod compose split, containerized tests and CI wiring
 
 ## Skill for AI Coding Agents
@@ -68,6 +70,8 @@ If a new version introduces a **breaking change**, you simply need to:
 1.  Copy the last working version's source directory (e.g., `cp -r src/nginx/1.27 src/nginx/1.29`).
 2.  Make the necessary fixes inside the new `src/nginx/1.29` directory.
 3.  Commit the change. The pipeline will automatically pick up and use this new directory for all future `1.29.x` builds.
+
+Image types with several versions keep the files all versions share in `src/<image>/_common` and only the differences in the version directories (`php-nginx` works this way today). For those, the new directory starts with a copy of the previous version's `Dockerfile` alone, and you add only the files that have to differ — see [Shared Layer per Image Type](docs/contributing.md#11-shared-layer-per-image-type-srcimage_common).
 
 ## Local Build Process
 

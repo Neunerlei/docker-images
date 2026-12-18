@@ -12,6 +12,18 @@ Think of this image as a "service-in-a-box." You put your code in, configure it 
 
 Here you can find [all available tags](https://docker.neunerlei.eu/neunerlei-node-nginx-tags.html) of this image.
 
+## Base Image
+
+The image is built on the official **slim** Node image (`node:<version>-<codename>-slim`). It ships Node.js with npm, npx, corepack and yarn, plus what this image installs itself: nginx, supervisor, pnpm, git, curl, wget, openssl, openssh-client and a handful of CLI tools. It contains **no compiler toolchain** — an install that has to compile a native addon (no prebuilt binary for the platform) needs `build-essential` in the stage that runs it:
+
+```dockerfile
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+The same applies to other tools the former (full) base carried, such as `ps` or `gpg`: add the package (`procps`, `gnupg`) in the stage that uses it. Details: [2026-12-16: node-nginx on the slim base](./breaking-changes/2026-12-16-node-nginx-slim-base.md).
+
 ## Quick Start
 
 The quickest way to get started is with a `docker-compose.yml` file. This example runs your application in "web" mode, mounts your code, and exposes it on port 8080.
@@ -91,7 +103,9 @@ This image is configured almost entirely through environment variables. This all
 | **Node.js Worker Mode**       |                                                                                                                                                                                       |                                  |
 | `NODE_WORKER_COMMAND`         | The command to execute in worker mode. **Setting this enables worker mode.**                                                                                                          |                                  |
 | `NODE_WORKER_PROCESS_COUNT`   | The number of worker processes to run (`numprocs` in Supervisor).                                                                                                                     | `1`                              |
-| `NODE_WORKER_STOP_WAIT_SECS`  | The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor).                                               | `10`                             |
+| `NODE_WORKER_STOP_WAIT_SECS`  | The number of seconds Supervisor waits for the worker process to stop gracefully before sending SIGKILL (`stopwaitsecs` in Supervisor). Doubles as the recycling grace period.        | `10`                             |
+| `NODE_WORKER_MAX_LIFETIME`    | Recycle the worker after this many minutes to return memory the native allocators keep hoarding; `0` disables (the wrapper exec-passes through, nothing changes). Identical across all images with a worker mode. See [Worker lifetime recycling](./common.md#worker-lifetime-recycling). | `0` |
+| `NODE_WORKER_MAX_LIFETIME_JITTER` | Random extra minutes (0–N) added to the budget so `NODE_WORKER_PROCESS_COUNT > 1` workers don't recycle in lockstep.                                                               | `0`                              |
 
 ### ENVIRONMENT and `NODE_ENV` Derivation
 
@@ -176,6 +190,12 @@ services:
       # This simple loop will be managed and kept alive by Supervisor
       - NODE_WORKER_COMMAND=while true; do node /var/www/html/my_task.js; sleep 300; done
 ```
+
+### Worker Lifetime Recycling
+
+`NODE_WORKER_MAX_LIFETIME` (minutes, `0` = off) recycles the worker after a budget plus a random `NODE_WORKER_MAX_LIFETIME_JITTER` spread — the memory-ratchet escape hatch for long-running workers on native addons (sharp, canvas, node-gyp builds, …). If your worker loop knows its own safe points, an in-app self-exit is strictly better.
+
+The safety criterion, the shutdown ladder and the multi-process example live in the shared documentation: see [Worker lifetime recycling](./common.md#worker-lifetime-recycling).
 
 ### Automatic Container Restart on Fatal Failures
 

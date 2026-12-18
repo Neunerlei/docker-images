@@ -241,14 +241,67 @@ jobs:
 
 Push on `main`, let the deploy platform's webhook pull the fresh tag, done. The `:latest` tag is convenience for local runs; the sha tag is what production should pin. A retention action (keep N most recent) keeps the registry from growing unbounded.
 
+## Compiled binaries on the nginx image
+
+A self-contained compiled binary (Rust, Go, …) needs no toolchain at runtime — there is deliberately no `neunerlei/rust-nginx` image. The recipe is a two-stage Dockerfile: the builder stage is the official language image (the on-demand toolchain), the runtime stage is `neunerlei/nginx`. The binary runs as a backend **inside** the proxy container via `PROXY_<KEY>_COMMAND` while nginx keeps proxying in front of it — the variables are described in [Backends inside the container](./nginx.md#backends-inside-the-container).
+
+```dockerfile
+# ── Builder: the official language image is the on-demand toolchain ─────────
+# Base: rust:<minor>-slim-<codename> (today rust:1.100-slim-trixie). The Debian
+# codename must match the Debian release the neunerlei/nginx image is built on
+# (trixie today; the publish workflow's source-image-os is the source of
+# truth) — a binary built against a newer glibc than the runtime's does not start.
+FROM rust:1.100-slim-trixie AS builder
+WORKDIR /build
+# Keep target/ out of the build context (.dockerignore) — the binary is copied out of the cache mount anyway.
+COPY . .
+# The cache mount is not part of the layer, so the binary is copied out in the
+# same RUN. On CI without a persistent cache expect a full build.
+RUN --mount=type=cache,target=/build/target \
+    cargo build --release --locked \
+    && install -m 0755 target/release/my-app /usr/local/bin/my-app
+
+# ── Runtime: nginx in proxy mode, plus the binary ────────────────────────────
+FROM neunerlei/nginx:latest
+COPY --from=builder /usr/local/bin/my-app /usr/local/bin/my-app
+# Smoke test: --version or any command that loads the binary and exits — a glibc mismatch then fails the build, not the first container start.
+RUN /usr/local/bin/my-app --version
+```
+
+`init-build-env` is only needed if a `build.rs` of the crate reads container variables — a plain compile does not.
+
+The compose file routes to the binary like to any proxy service: set `PROXY_<KEY>_COMMAND` and `PROXY_<KEY>_PORT` (quote the port only in mapping style: `PROXY_APP_PORT: "8080"`), optionally `PROXY_<KEY>_STOP_WAIT_SECS` with `stop_grace_period` above it, and list the state volume in `USER_OWNED_DIRECTORIES`:
+
+```yaml
+services:
+  app:
+    image: myapp:prod
+    ports: ["80:80"]
+    # Above PROXY_APP_STOP_WAIT_SECS, or Docker kills the container first.
+    stop_grace_period: 45s
+    volumes:
+      - app_state:/data
+    environment:
+      # The binary runs inside this container; nginx proxies to 127.0.0.1:8080.
+      - PROXY_APP_COMMAND=/usr/local/bin/my-app --listen 8080
+      - PROXY_APP_PORT=8080
+      - PROXY_APP_STOP_WAIT_SECS=30
+      # State volume of the backend, created and owned by www-data.
+      - USER_OWNED_DIRECTORIES=/data
+volumes:
+  app_state: {}
+```
+
+A project that ships its own supervisor program template for the binary deletes it and sets `PROXY_<KEY>_COMMAND` instead; its chown hook becomes `USER_OWNED_DIRECTORIES`.
+
 ## Adapting to other images
 
-| Concern | node-nginx | php-nginx | python-nginx |
-|---|---|---|---|
-| Web process | `NODE_WEB_COMMAND`, `NODE_SERVICE_PORT` | PHP-FPM, automatic | `PYTHON_APP_MODULE` + gunicorn vars |
-| Dependency install | `pnpm install --frozen-lockfile` | `composer install` | `gosu www-data pip install -r requirements.txt` |
-| Test command | `pnpm test` | `phpunit` / `pest` | `pytest` |
-| Build-mode env for tests | `init-build-env --allow-boot` | same | same |
+| Concern | node-nginx | php-nginx | python-nginx | nginx |
+|---|---|---|---|---|
+| Web process | `NODE_WEB_COMMAND`, `NODE_SERVICE_PORT` | PHP-FPM, automatic | `PYTHON_APP_MODULE` + gunicorn vars | proxy mode; a compiled backend runs inside the container via `PROXY_<KEY>_COMMAND` (see [Compiled binaries](#compiled-binaries-on-the-nginx-image)) |
+| Dependency install | `pnpm install --frozen-lockfile` | `composer install` | `gosu www-data pip install -r requirements.txt` | — (bake the compiled binary in) |
+| Test command | `pnpm test` | `phpunit` / `pest` | `pytest` | — (smoke-test the binary in the Dockerfile) |
+| Build-mode env for tests | `init-build-env --allow-boot` | same | same | — |
 
 The target structure, the mount-vs-bake split, the test profile and the prod compose shape stay as they are — only the install/build commands and the web-process variables change.
 
@@ -259,4 +312,5 @@ The target structure, the mount-vs-bake split, the test profile and the prod com
 | Understand modes, `/container/custom`, markers, templating | [Shared Concepts](./common.md) |
 | Look up image variables | The [image doc](../README.md#available-images) for your runtime |
 | Read the background on `init-build-env` | [Build mode migration](./migration/2026-11-12-build-mode-marker-and-variables.md) |
+| My project is a compiled binary (Rust, Go, …) | [Compiled binaries on the nginx image](#compiled-binaries-on-the-nginx-image) |
 | Contribute to the images themselves | [Contributing](./contributing.md) |

@@ -24,7 +24,6 @@ RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
       --add-dependency "libedit-dev" \
       --add-dependency "libzip-dev" \
       --add-dependency "libwebp-dev" \
-      --add-dependency "webp" \
       --remove-dependency "7zip" \
       --tpl "php-ini" \
         --source-dir "/container/templates/php" \
@@ -38,6 +37,14 @@ RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
         --pattern "*.conf"
 
 # Load image specific files.
+# Two layers: first the files this image type shares with all its versions
+# (src/php-nginx/_common, shipped through the "image-common" build context),
+# then the files of THIS version directory on top. A file that exists in both
+# is taken from the version directory, so the version directory keeps only the
+# files where this version actually drifts from _common — everything under
+# its container/ is such a file. The overlay adds and replaces files, it never
+# removes one: a shared file this version must not ship takes an explicit
+# RUN rm below.
 # --chmod makes the copied modes independent of the checkout umask: COPY
 # otherwise preserves the build context's modes verbatim, so a umask-002
 # tree would bake 664/775 into the image where the umask-022 registry builds
@@ -49,8 +56,9 @@ RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
 # copies it inside a RUN step, which always runs with the daemon's fixed
 # umask. Symbolic --chmod needs Dockerfile frontend 1.14+ (the syntax pin
 # above): older frontends accept the flag and silently ignore it.
+COPY --chown=www-data:www-data --chmod=u=rwX,go=rX --from=image-common container /container
+COPY --chown=www-data:www-data --chmod=u=rwX,go=rX --from=image-common src /var/www/html
 COPY --chown=www-data:www-data --chmod=u=rwX,go=rX container /container
-COPY --chown=www-data:www-data --chmod=u=rwX,go=rX src /var/www/html
 
 SHELL ["/bin/bash", "-c"]
 WORKDIR /var/www/html

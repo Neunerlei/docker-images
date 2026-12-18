@@ -1,6 +1,7 @@
 const core = require('@actions/core');
 const {getAllTags, parseVersionTags} = require('.//util/docker-version-utils');
-const {generateBuildMatrix} = require('.//util/build-matrix-generation');
+const path = require('path');
+const {generateBuildMatrix, findImageCommonDir} = require('.//util/build-matrix-generation');
 const constants = require('.//util/constants');
 const {buildImageByArgs, buildImageNameByArgs, buildTagFilterByArgs} = require('./util/docker-version-utils');
 
@@ -39,6 +40,15 @@ const {buildImageByArgs, buildImageNameByArgs, buildTagFilterByArgs} = require('
      * @type {string}
      */
     const sourceImageOsInput = core.getInput('source-image-os');
+    /**
+     * Appended after the OS variant: the tag filter becomes
+     * '{source-image-type}-{source-image-os}-{source-image-suffix}'. For images that
+     * name their variants '<version>-<codename>-<suffix>' — the node images
+     * ('24-trixie-slim') — this keeps the codename in source-image-os, which the
+     * Debian-codename automation rewrites on a Debian release.
+     * @type {string}
+     */
+    const sourceImageSuffixInput = core.getInput('source-image-suffix');
     /**
      * Number of most recent versions to track/build (default: 3)
      * @type {string}
@@ -97,7 +107,8 @@ const {buildImageByArgs, buildImageNameByArgs, buildTagFilterByArgs} = require('
 
     const imageFilter = buildTagFilterByArgs({
         type: sourceImageTypeInput,
-        os: sourceImageOsInput
+        os: sourceImageOsInput,
+        suffix: sourceImageSuffixInput
     });
 
     core.info(`Discovered ${allSourceTags.length} tags for source image ${sourceImage}`);
@@ -152,6 +163,22 @@ const {buildImageByArgs, buildImageNameByArgs, buildTagFilterByArgs} = require('
         }
     } else {
         core.info('No builds needed based on the discovered versions and deprecation settings.');
+    }
+
+    /**
+     * The "image-common" named build context of the build step, as a path relative to
+     * the repository root (./src/<image-name>/_common), or empty when the image type
+     * has no shared overlay. The build job assembles the context list from it, next to
+     * the repository-wide "common" context (build-engine.yml) — the list is not static
+     * workflow YAML because docker fails on a named context whose directory does not
+     * exist, even when the Dockerfile never references it.
+     */
+    const imageCommonDir = findImageCommonDir(targetImageNameInput, targetImageTypeInput);
+    if (imageCommonDir) {
+        const relativePath = path.relative(path.join(constants.SOURCE_BASE_DIR, '..'), imageCommonDir).split(path.sep).join('/');
+        core.setOutput('image-common-context', `./${relativePath}`);
+    } else {
+        core.setOutput('image-common-context', '');
     }
 
     /**

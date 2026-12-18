@@ -5,8 +5,8 @@ Template directory '/container/custom/nginx/global' does not exist. Skipping.
 Template directory '/container/custom/nginx/location' does not exist. Skipping.
 [ENTRYPOINT.proxy] Found service key: DEMO
    - Location path: /
-   - Upstream host: upload-svc.invalid
-   - Upstream port: 80
+   - Upstream host: 127.0.0.1
+   - Upstream port: 9
    - Upstream protocol: http
 Template directory '/container/custom/nginx/proxy' does not exist. Skipping.
 Directory '/container/custom/nginx/proxy' does not exist. Skipping.

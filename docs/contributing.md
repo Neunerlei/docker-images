@@ -10,12 +10,13 @@ Our goal is to maintain a system that is layered, declarative, and extensible.
 
 Before creating a new image, it's essential to understand the core principles that govern this framework.
 
-The framework is built on a two-layer principle:
+The framework is built on a layered principle:
 
 -   **The Common Layer (`src/_common/v1/`):** This directory is the heart of the framework. It contains the core engine, standard utilities, default configuration steps, and common templates. It is intended to be generic and reusable across all container images. **Changes to this layer should be made with extreme care**, as they affect every image that uses it.
--   **The Image-Specific Layer (e.g. `src/node-nginx/24/`):** This directory contains everything unique to a specific image variant. This includes image-specific variables, new marker conditions, and templates that override or augment the common ones.
+-   **The Image-Type Shared Layer (e.g. `src/php-nginx/_common/`):** Once an image type has more than one version directory, this directory holds everything those versions share, in the same subtree layout as a version directory (`container/`, `src/`). It only exists for image types that need it — `nginx`, `node-nginx` and `python-nginx` keep everything in their single version directory until a second version appears.
+-   **The Version Layer (e.g. `src/node-nginx/24/`, `src/php-nginx/8.6/`):** This directory contains the `Dockerfile` plus everything unique to one version of an image variant. This includes image-specific variables, new marker conditions, and templates that override or augment the common ones. For image types with a shared layer, the version directory keeps only the files where that version actually drifts from it.
 
-This layering allows us to maintain a consistent base of functionality while providing a clean, isolated space for image-specific customizations.
+This layering allows us to maintain a consistent base of functionality while providing a clean, isolated space for image-specific customizations — and, within an image type, for the differences between versions.
 
 > **The Common Layer is Sacred:** Only modify `_common` if a feature is genuinely reusable across *all* current and future images.
 
@@ -35,6 +36,45 @@ _common/v1/
 **Rationale**: Rather than duplicating common functionality across images, we extract shared components into a reusable layer. This reduces maintenance burden and ensures consistency across all images.
 
 **Implementation**: Multi-stage Docker builds with `--build-context common=../../_common` allows efficient sharing without bloating individual image contexts.
+
+### 1.1 **Shared Layer per Image Type (`src/<image>/_common/`)**
+
+Version directories are checkpoints: when a new base image version breaks something, it gets its own directory, and every version without such a directory keeps building from the nearest older one (the cascading fallback described in [BUILD.md](../.github/BUILD.md)). Creating the next version directory by copying the previous one, however, duplicates every file — and from then on a change to shared logic has to be made in every copy. The image type's `_common` directory removes that duplication:
+
+```
+src/php-nginx/
+├── _common/                        # shared by every version of php-nginx
+│   ├── container/                  # the same layout as a version directory
+│   │   ├── entrypoint/
+│   │   └── templates/
+│   └── src/                        # the default document root
+├── 7.4/
+│   ├── Dockerfile
+│   └── container/                  # ONLY the files where 7.4 drifts from _common
+│       ├── entrypoint/image-env.sh
+│       └── templates/nginx/snippets/default.https.nginx.conf
+├── 8.2/
+│   └── Dockerfile                  # nothing of its own: everything comes from _common
+└── 8.6/
+    └── Dockerfile
+```
+
+**Implementation**: the Dockerfile copies the shared layer first and its own files on top, both through named build contexts:
+
+```dockerfile
+# The files this image type shares with all its versions, then only this
+# version's drift on top. A file that exists in both is taken from the version directory.
+COPY --chown=www-data:www-data --chmod=u=rwX,go=rX --from=image-common container /container
+COPY --chown=www-data:www-data --chmod=u=rwX,go=rX --from=image-common src /var/www/html
+COPY --chown=www-data:www-data --chmod=u=rwX,go=rX container /container
+```
+
+-   `image-common` points at `src/<image>/_common` (`src/<image>/<type>/_common` for typed images) — the exact counterpart of the `common` context, which points at `src/_common`. The release pipeline and `tests/lib/build-image.sh` pass it automatically whenever that directory exists, and never for image types without one (docker refuses a named context whose directory is missing).
+-   The overlay **adds and replaces files, it never removes one**: a version that must not ship a shared file deletes it with an explicit `RUN rm` below the `COPY` lines.
+-   A Dockerfile lists a `COPY` line only for the trees its version directory actually has (`container/`, `src/`): `COPY` fails on a tree that does not exist, so a leftover line cannot ship a silently empty overlay.
+-   A new version directory starts as a copy of the previous version's `Dockerfile` alone. Add a file under `<version>/container/...` or `<version>/src/...` — at the same relative path as the shared file it replaces — only where the version really differs, together with the `COPY` line for that tree.
+
+> **A shared file ships in every version:** changing a file in `src/<image>/_common` changes all version directories of that image type. When the change would break an older version, fork the file into that version's directory first (copy it to the same relative path, so the old behavior stays pinned there) and change `_common` afterwards — the older version keeps its checkpoint, the newer ones move on.
 
 ### 2. **Metadata-Driven Configuration (Marker System)**
 
@@ -252,6 +292,8 @@ Rules for files in `legacy.d`:
 - **Function names start with `legacy_`** and are referenced nowhere outside the layer's file and its call sites.
 - **When a layer expires** (the date in its compat-notice): delete the file, delete the call site(s), and note the removal in the migration guide.
 
+A layer can also be the boot half of a mechanism that starts at build time — see the note below the table. What all layers share: they are dated, they are documented in the guide of the same name, and they are covered by a scenario's `legacy-layer=` tag (checked by the unit tier's mapping check).
+
 Current layers:
 
 | File | Expires | Call site(s) |
@@ -262,6 +304,20 @@ Current layers:
 | `2026-11-12-build-mode-marker-and-variables.sh` | 2027-11-12 | `entrypoint.sh` (legacy build-mode end branch) |
 | `2026-11-16-proxy-snippet-include-pattern.sh` | 2027-11-16 | `nginx step.d/025-nginx-proxy.sh` (while the proxy locations render) |
 | `2026-11-17-environment-pipeline.sh` | 2027-11-17 | `entrypoint.sh` (step-loop filter `legacy_is_absorbed_step`); `step.d/015-environment.sh` (`legacy_run_image_vars_override`, `legacy_custom_env_override_present`, `legacy_run_custom_env_override`) |
+| `2026-12-17-python-nginx-without-compiler.sh` | 2027-12-17 | `entrypoint.sh` (`legacy_warn_about_compiled_sources`, right after the installer registry is sourced) |
+
+The last one pairs a layer with the installer: `--deprecate-compilers UNTIL_DATE GUIDE` wraps the compiler drivers of an image whose compiler is deprecated, and the first compile in a consumer's build step records what was compiled. The record path travels in the generated installer registry as a lowercase internal variable (not as an exported constant, which would change the variable snapshot of every image), which is why the layer's call site comes after the registry is sourced. When that layer expires, the flag and the compiler packages leave the image's Dockerfile together with the layer file.
+
+## Documenting Behavior Changes
+
+Because the rolling tags hand every change to every consumer without an opt-in, a behavior change ships with its documentation: one dated file per change (`YYYY-MM-DD-…`), listed in [common.md](./common.md#behavior-changes) and in the agent skill. There are two kinds, in two directories, and the question that decides is *who will notice*:
+
+- **[`docs/migration/`](./migration/)** — the change will probably affect some users: it touches something projects commonly rely on (a mount path, a snippet file name, the way the entrypoint is invoked, a tool that builds depend on). Those users get a migration period. The guide explains the change and their part, and while a `legacy.d` layer keeps the old behavior alive, the guide's name matches the layer's file.
+- **[`docs/breaking-changes/`](./breaking-changes/)** — the change should normally not affect anyone who is not doing something really special: a package disappears that no ordinary build calls, the base image loses a toolchain that only a compile-from-source needs. There is no migration period. The note answers three questions in this order: **What Changed** (before/after, and why), **Who Is Affected** (why an ordinary project is not affected, then the special setups, as concrete as possible), **How to Fix It** (the line to add, in the stage that needs it).
+
+Ask who will notice. Will some users probably notice? Then it is a migration: ship the compatibility layer and give them the period. Should nobody notice who is not doing something really special? Then it is a breaking change, and the note is written for exactly those projects.
+
+Before removing a default dependency or switching a base image, check what else depends on it: a package that looks tiny can own a large dependency chain (`apt-cache rdepends --installed`, `dpkg -s <pkg> | grep -E '^(Depends|Recommends)'` inside the built image), and a recommended package can be the reason a tool works at all.
 
 ## File Organization Patterns
 
@@ -561,6 +617,8 @@ src/python-nginx/3.12/
 └── Dockerfile
 ```
 
+This is the first version of a new image type, so everything lives in the version directory. Once a second version directory is needed, move what the versions share into `src/python-nginx/_common/` and keep only the drift in the version directories (see *Shared Layer per Image Type* above).
+
 ### Step 2: Write the `Dockerfile`
 
 The `Dockerfile` for a new image should be minimal. It leverages the common installer and copies the common and image-specific files.
@@ -632,7 +690,12 @@ COPY src/ /app/
 Use `--build-context` to share common files without bloating individual contexts:
 
 ```bash
+# From inside a version directory (src/<image>/<version>):
 docker build --build-context common=../../_common -t my-image .
+
+# Image types with a shared layer additionally get it as a second context
+# (the release tooling and the test suite pass it automatically):
+docker build --build-context common=../../_common --build-context image-common=../_common -t my-image .
 ```
 
 ## Test Suite (tests/)

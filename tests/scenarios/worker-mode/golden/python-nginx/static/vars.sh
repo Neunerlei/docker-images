@@ -67,8 +67,13 @@ export PYTHON_APP_MODULE=server:app
 export PYTHON_SHA256=<NL-TEST-UPSTREAM>
 export PYTHON_VERSION=<NL-TEST-UPSTREAM>
 export PYTHON_WORKER_COMMAND=python\ -u\ -c\ \'import\ os\,\ time\;\ print\(\"WORKER-ARGV-OK\ HOME=\"\,\ os.environ.get\(\"HOME\"\,\ \"\(unset\)\"\)\)\;\ \[time.sleep\(1\)\ for\ _\ in\ iter\(int\,\ 1\)\]\'
+export PYTHON_WORKER_MAX_LIFETIME=0
+export PYTHON_WORKER_MAX_LIFETIME_JITTER=0
 export PYTHON_WORKER_PROCESS_COUNT=1
 export PYTHON_WORKER_STOP_WAIT_SECS=10
 export SSL_CERTS_DIR=/etc/ssl/certs
 export SUPERVISOR_DIR=/etc/supervisor
 export TZ=UTC
+export WORKER_MAX_LIFETIME=0
+export WORKER_MAX_LIFETIME_JITTER=0
+export WORKER_STOP_WAIT_SECS=10

@@ -24,7 +24,12 @@ function findBuildPath(baseDir, targetVersion) {
     const entries = fs.readdirSync(baseDir, { withFileTypes: true });
     const availableDirs = entries
         .filter(entry => entry.isDirectory())
-        .map(entry => entry.name);
+        .map(entry => entry.name)
+        // Only version directories take part in the fallback. Anything else that
+        // lives next to them — "_common", the image type's shared overlay
+        // (findImageCommonDir) — is not a version: semver.coerce() returns null
+        // for it, and sortVersionList() throws on a null version.
+        .filter(name => semver.coerce(name) !== null);
 
     // Sort in descending order
     const sortedDirs = sortVersionList(availableDirs);
@@ -43,6 +48,38 @@ function findBuildPath(baseDir, targetVersion) {
     }
 
     return path.join(baseDir, bestMatchDir);
+}
+
+/*
+* The directory holding the version directories of an image: src/<image-name>,
+* or src/<image-name>/<image-type> for typed images (e.g. src/php/fpm-debian)
+* @param {string} targetImageName - The image name (the folder in src/)
+* @param {string} targetImageType - The image type sub-folder, if the image has one
+* @returns {string} The absolute path of the directory the version directories live in
+*/
+function findImageBaseDir(targetImageName, targetImageType) {
+    let baseDir = path.join(constants.SOURCE_BASE_DIR, targetImageName);
+    if (targetImageType && targetImageType.trim() !== '') {
+        baseDir = path.join(baseDir, targetImageType.trim());
+    }
+    return baseDir;
+}
+
+/*
+* The shared overlay of an image type: "<baseDir>/_common" keeps the files that every
+* version directory of the type shares, so a version directory only holds the files
+* where it actually drifts. Dockerfiles copy it through the "image-common" build
+* context before their own files (docs/contributing.md, "Shared Common Layer").
+* Callers pass it to docker as a named build context ONLY when it exists: docker
+* fails on a named context whose directory is missing, even when the Dockerfile
+* never references it.
+* @param {string} targetImageName - The image name (the folder in src/)
+* @param {string} targetImageType - The image type sub-folder, if the image has one
+* @returns {string|null} The path of the shared overlay, or null when the image type has none
+*/
+function findImageCommonDir(targetImageName, targetImageType) {
+    const commonDir = path.join(findImageBaseDir(targetImageName, targetImageType), '_common');
+    return fs.existsSync(commonDir) ? commonDir : null;
 }
 
 /**
@@ -207,9 +244,8 @@ function generateBuildMatrix(options) {
 
     const buildMatrix = {include:[]};
 
-    let baseDir = path.join(constants.SOURCE_BASE_DIR, targetImageName);
+    const baseDir = findImageBaseDir(targetImageName, targetImageType);
     if(targetImageType && targetImageType.trim() !== ''){
-        baseDir = path.join(baseDir, targetImageType.trim());
         core.info(`Using target image type sub-directory: ${targetImageType.trim()}`);
     }
 
@@ -274,5 +310,7 @@ function generateBuildMatrix(options) {
 module.exports = {
     generateBuildMatrix,
     findBuildPath,
+    findImageBaseDir,
+    findImageCommonDir,
     selectVersionsToBuild
 };

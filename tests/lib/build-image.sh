@@ -6,6 +6,7 @@
 #
 #     cd <buildPath> && docker build -t <target>:<tag> \
 #         --build-context common=<tree>/src/_common \
+#         [--build-context image-common=<tree>/src/<image>/_common]  # only if the image type has one
 #         --progress=plain \
 #         --build-arg SOURCE_IMAGE=<source-image-with-tag> .
 #
@@ -35,11 +36,13 @@
 # Source image configuration (mirrors .github/workflows/<image>.yml)
 # ---------------------------------------------------------------------------
 # Keep this table in sync with the "with:" block of each publish workflow:
-#   <image>|<source-image-namespace>/<source-image-name>|<source-image-type>|<source-image-os>
+#   <image>|<source-image-namespace>/<source-image-name>|<source-image-type>|<source-image-os>[-<source-image-suffix>]
 # The tag filter is built like the release tooling's buildTagFilterByArgs():
-# "<type>" if set, then "-" then "<os>", so php-nginx resolves tags like
-# "8.3-fpm-trixie". An image missing from this table (or without version
-# directories, like the legacy src/php) is rejected with a clear error.
+# "<type>" if set, then "<os>", then an optional suffix after the os, so
+# php-nginx resolves tags like "8.3-fpm-trixie" and node-nginx (whose upstream
+# variants are named "24-trixie-slim") tags like "24-trixie-slim". An image
+# missing from this table (or without version directories, like the legacy
+# src/php) is rejected with a clear error.
 function nl_source_image_ref() {
     local image="${1:?image name required}"
     local version="${2:?version required}"
@@ -47,7 +50,7 @@ function nl_source_image_ref() {
     case "${image}" in
         nginx)        namespace="library"; name="nginx"; filter="trixie" ;;
         php-nginx)    namespace="library"; name="php"; filter="fpm-trixie" ;;
-        node-nginx)   namespace="library"; name="node"; filter="trixie" ;;
+        node-nginx)   namespace="library"; name="node"; filter="trixie-slim" ;;
         python-nginx) namespace="library"; name="python"; filter="slim-trixie" ;;
         *) nl_die "No source image configuration for image '${image}'. Add it to lib/build-image.sh, mirroring .github/workflows/${image}.yml." ;;
     esac
@@ -112,7 +115,8 @@ function nl_resolve_version_dir() {
         [ -d "${entry}" ] || continue
         name="${entry##*/}"
         # Only numeric dotted directories are version directories; anything
-        # else in src/<image>/ (docs, scripts) must not hijack the fallback.
+        # else in src/<image>/ (docs, scripts, "_common" — the image type's shared
+        # overlay) must not hijack the fallback.
         [[ "${name}" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
         if [ "${version}" == "latest" ]; then
             # "latest": track the highest directory seen so far
@@ -234,6 +238,16 @@ function nl_build_image() {
         --progress=plain
         --build-arg "SOURCE_IMAGE=${source_image}"
     )
+    # The image type's shared overlay (src/<image>/_common) is a second named
+    # context, passed exactly like the release tooling passes it
+    # (.github/.release/discover-build-matrix.js and local-build.js) — and only
+    # when the directory exists, exactly like there: docker fails on a named
+    # context whose directory is missing, even when the Dockerfile never
+    # references it. Image types without an overlay (a single version
+    # directory) simply get no second context.
+    if [ -d "${source_tree}/src/${image}/_common" ]; then
+        build_args+=(--build-context "image-common=${source_tree}/src/${image}/_common")
+    fi
     # Pin the platform so a capture taken on an arm64 machine is still
     # comparable to the amd64 goldens (the release images publish multi-arch).
     if [ "${no_platform}" != "true" ]; then

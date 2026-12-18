@@ -34,6 +34,14 @@ on:
           Leave empty for non-Debian images (e.g., Alpine variants).
         type: string
         default: ''
+      source-image-suffix:
+        description: |
+          Appended after the OS variant: the tag filter becomes '{source-image-type}-{source-image-os}-{source-image-suffix}'.
+          For images that name their variants '<version>-<codename>-<suffix>' — the node
+          images ('24-trixie-slim') — so the codename stays in source-image-os, which
+          the Debian-stable automation rewrites on a Debian release.
+        type: string
+        default: ''
       tracked-versions:
         description: "Number of most recent version lines to track/build (default: 3). At version-precision 3 this is the number of tracked minor version lines (e.g. 3.11, 3.12, 3.13)"
         type: string
@@ -96,6 +104,7 @@ jobs:
       build-matrix: ${{ steps.discover.outputs.build-matrix }}
       build-needed: ${{ steps.discover.outputs.build-needed }}
       image: ${{ steps.discover.outputs.image }}
+      image-common-context: ${{ steps.discover.outputs.image-common-context }}
       image-name: ${{ steps.discover.outputs.image-name }}
       tag-list-maintained: ${{ steps.discover.outputs.tag-list-maintained }}
       tag-list-all: ${{ steps.discover.outputs.tag-list-all }}
@@ -116,6 +125,7 @@ jobs:
           INPUT_SOURCE-IMAGE-NAME: ${{ inputs.source-image-name }}
           INPUT_SOURCE-IMAGE-TYPE: ${{ inputs.source-image-type }}
           INPUT_SOURCE-IMAGE-OS: ${{ inputs.source-image-os }}
+          INPUT_SOURCE-IMAGE-SUFFIX: ${{ inputs.source-image-suffix }}
           INPUT_TRACKED-VERSIONS: ${{ inputs.tracked-versions }}
           INPUT_TRACKED-PATCH-VERSIONS: ${{ inputs.tracked-patch-versions }}
           INPUT_ROLLING-TAGS: ${{ inputs.rolling-tags }}
@@ -141,12 +151,15 @@ jobs:
       matrix: ${{ fromJson(needs.discover.outputs.build-matrix) }}
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+
       - uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      - uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
 
       - name: Generate weekly cache key
         id: cache-key
@@ -162,6 +175,26 @@ jobs:
             type=raw,value=${{ matrix.rollingTag }},enable=${{ matrix.rollingTag != '' }}
             type=raw,value=latest,enable=${{ matrix.isLatest }}
 
+      # The named build contexts of the build: the repository-wide common
+      # layer plus — for image types that have one — the type's shared
+      # overlay (src/<image>/_common), which discover looked up. Assembled
+      # here and not written down as static input: docker fails on a named
+      # context whose directory is missing even when the Dockerfile never
+      # references it, so the second line only exists when the directory does.
+      - name: List the named build contexts
+        id: contexts
+        env:
+          IMAGE_COMMON_CONTEXT: ${{ needs.discover.outputs.image-common-context }}
+        run: |
+          {
+            echo 'list<<__NL_BUILD_CONTEXTS__'
+            echo 'common=./src/_common'
+            if [ -n "${IMAGE_COMMON_CONTEXT}" ]; then
+              echo "image-common=${IMAGE_COMMON_CONTEXT}"
+            fi
+            echo '__NL_BUILD_CONTEXTS__'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build, Push, and Cache
         id: push
         uses: docker/build-push-action@v7
@@ -172,8 +205,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           pull: 'true'
-          build-contexts: |
-            common=./src/_common
+          build-contexts: ${{ steps.contexts.outputs.list }}
           build-args: |
             SOURCE_IMAGE=${{ matrix.sourceImageWithTag }}
           cache-from: type=gha,scope=${{ github.ref_name }}-${{ matrix.tag }}-${{ env.DATE }}

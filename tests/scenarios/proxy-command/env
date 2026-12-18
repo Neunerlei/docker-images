@@ -1,0 +1,6 @@
+# One command key (APP), no PROXY_*_CONTAINER variable at all: the command
+# alone selects proxy mode, PROXY_APP_CONTAINER defaults to 127.0.0.1 (the
+# backend runs inside THIS container) and PROXY_APP_STOP_WAIT_SECS defaults
+# to 10. The values are synthetic like in every scenario.
+PROXY_APP_COMMAND=python3 /nl-backend/server.py 8081
+PROXY_APP_PORT=8081

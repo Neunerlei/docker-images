@@ -18,6 +18,8 @@ services:
 
 App code goes to `/var/www/html`. NGINX serves static files from `/var/www/html/public` first, then proxies to the Node app (`@nodeproxy`).
 
+Built on the slim Node image: no compiler toolchain, no `ps`/`gpg`/imagemagick. An install that must compile a native addon needs `build-essential` in the stage that runs it (`apt-get install -y --no-install-recommends build-essential`).
+
 ## npm and pnpm
 
 Both installed. Both ALWAYS run as `www-data` — no permission worries from root shells. For global package installs or running as another user, call the unwrapped originals: `_npm`, `_pnpm`.
@@ -39,7 +41,9 @@ Both installed. Both ALWAYS run as `www-data` — no permission worries from roo
 | `NODE_SERVICE_PORT` | `3000` | Port the Node app listens on (NGINX proxies here). |
 | `NODE_WORKER_COMMAND` | (unset) | **Setting this enables worker mode.** |
 | `NODE_WORKER_PROCESS_COUNT` | `1` | Supervisor `numprocs`. |
-| `NODE_WORKER_STOP_WAIT_SECS` | `10` | Supervisor `stopwaitsecs`; needs `stop_grace_period` above it. |
+| `NODE_WORKER_STOP_WAIT_SECS` | `10` | Supervisor `stopwaitsecs`; needs `stop_grace_period` above it. Doubles as the recycling grace period. |
+| `NODE_WORKER_MAX_LIFETIME` | `0` | Recycle the worker after N minutes (memory hoarding by native addons); 0 = off, the wrapper exec-passes through. Safe only when durable state lives outside the process and interrupted work is retried externally — docs/common.md "Worker lifetime recycling". |
+| `NODE_WORKER_MAX_LIFETIME_JITTER` | `0` | Random extra minutes (0–N) added to the budget; use with PROCESS_COUNT > 1 so workers don't recycle in lockstep. |
 | `NGINX_TRY_FILES` | `$uri @nodeproxy` | Static-first, then proxy to Node. |
 
 ## Worker examples

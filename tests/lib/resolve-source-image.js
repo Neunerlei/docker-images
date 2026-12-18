@@ -10,7 +10,10 @@
  * the release tooling; this script contains none of it.
  *
  * Usage:
- *   node tests/lib/resolve-source-image.js <namespace> <name> <type> <os> <version> [precision]
+ *   node tests/lib/resolve-source-image.js <namespace> <name> <type> <os> <version> [precision] [suffix]
+ *
+ * "<suffix>" lands after the OS in the tag filter ("trixie-slim" for the node images,
+ * whose variants are named '24-trixie-slim').
  *
  * Prints "<namespace>/<name>:<exact-tag>" on stdout; exits 1 with a readable
  * error when the version cannot be resolved among the registry tags.
@@ -21,19 +24,19 @@
 const {getAllTags, parseVersionTags, resolvePartialVersion, buildTagFilterByArgs, buildImageNameByArgs} = require('../../.github/.release/util/docker-version-utils');
 
 (async () => {
-    const [namespace, name, type, os, version, precisionArg] = process.argv.slice(2);
+    const [namespace, name, type, os, version, precisionArg, suffix] = process.argv.slice(2);
 
     for (const [arg, value] of [['namespace', namespace], ['name', name], ['version', version]]) {
         if (!value) {
             console.error(`Missing required argument: ${arg}`);
-            console.error('Usage: resolve-source-image.js <namespace> <name> <type> <os> <version> [precision]');
+            console.error('Usage: resolve-source-image.js <namespace> <name> <type> <os> <version> [precision] [suffix]');
             process.exit(1);
         }
     }
 
     const precision = parseInt(precisionArg || '3', 10);
     const sourceImage = buildImageNameByArgs({namespace, name});
-    const filter = buildTagFilterByArgs({type, os});
+    const filter = buildTagFilterByArgs({type, os, suffix});
 
     const allTags = await getAllTags(sourceImage);
     const versions = parseVersionTags(allTags, precision, filter);

@@ -22,9 +22,11 @@ jobs:
       source-image-name: 'python'
       source-image-type: 'slim'
       source-image-os: 'trixie'
-      # Newest version directory under src/python-nginx/. Precision 3 is why
-      # the release tooling MUST resolve the tag: '3.13' resolves to the newest
-      # 3.13.x patch tag (e.g. library/python:3.13.8-slim-trixie) — exactly the
-      # mechanism the publish pipeline uses for its patch-precision builds.
-      source-image-version: '3.13'
+      # Precision 3 is why the release tooling MUST resolve the tag: the
+      # derived '3.13' resolves to the newest 3.13.x patch tag (e.g.
+      # library/python:3.13.8-slim-trixie) — exactly the mechanism the publish
+      # pipeline uses for its patch-precision builds.
       version-precision: '3'
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}

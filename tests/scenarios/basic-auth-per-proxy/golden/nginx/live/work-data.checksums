@@ -21,7 +21,7 @@ c435e379bd2c8da4a4f7837b7df5069e  /container/work/data/nginx-mime-types
 df7476fd84ce88efb5f90ea29905e1c7  /container/work/data/nginx-snippets-basic-auth
 ad8d59082efc30e89b577ed2ffb825bc  /container/work/data/nginx-snippets-errors
 d9ab176051e44729205a014ab42a7099  /container/work/data/nginx-snippets-global-default
-526719ef94b2d65570e2bdd25637ed76  /container/work/data/nginx-snippets-root
+ff8cbd06a75d34b10e0a0b292ac9136a  /container/work/data/nginx-snippets-root
 93a037efaab357cfc99c025ba75940ef  /container/work/data/supervisor-conf
 cbd5b28166a12847b15b87a6cde3f6b5  /container/work/data/supervisor-config/crash-on-fatal.eventlistener.conf
 77c3ef148be41735c667e3278957a6ef  /container/work/data/supervisor-config/nginx.service.feat-nginx.conf

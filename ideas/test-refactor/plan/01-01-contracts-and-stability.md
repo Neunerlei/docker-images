@@ -17,6 +17,7 @@ The suite has one entry point: `node tests/run.mjs`. The runner starts from the 
 | `node tests/run.mjs --keep` | Keeps the containers of failed contracts for inspection; the networks of a failed contract stay. The failure output names kept containers and kept volumes separately, and kept networks under `kept networks:`. |
 | `node tests/run.mjs --list` | Prints every contract file, its builds, and its test names. Runs nothing. |
 | `node tests/run.mjs --parallel <n>` | Runs up to `n` contracts at the same time. Default `1`. |
+| `node tests/run.mjs --report <path>` | After the run, the runner writes one JSON object to the path: the label, the builds, and per file the kind (`unit` or `contract`), the builds, every test with name, status, message and skip reason, the diagnostics, and the observed warning lines. The path must be outside the repository checkout; a path inside it is a setup error with exit code `2`. The exit code of the run does not change. `--list` ignores the option. |
 
 The runner builds every selected image under test before it runs anything. `--build <name>` only restricts the selection; it is repeatable. When the run selects a unit tier, the runner also builds the throwaway image. The reason: a test against a stale image is a false pass. BuildKit's layer cache makes an unchanged rebuild cheap.
 

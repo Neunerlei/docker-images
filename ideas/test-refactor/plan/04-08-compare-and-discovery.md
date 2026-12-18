@@ -7,19 +7,25 @@ The compare mode answers the question the contracts cannot: *what exactly change
 Command:
 
 ```sh
-node tests/tools/compare-images.mjs <old reference> <new reference> [--only <pattern>]
+node tests/tools/compare-images.mjs <old> <new> [--only <pattern>…]
 ```
 
-The two arguments are image references the caller provides — typically two `nl-test/*` images built from two source states. The tool:
+Each argument is `<build>=<reference>`, or a bare reference. For a bare reference, the tool derives the build by matching a build name of the builds table in the repository part of the reference. Without a match it is a usage error. A reference that does not exist locally is a usage error too. Several `--only` flags form a union, with the rule of the runner.
 
-1. Runs every contract against the old reference, then against the new reference. A contract that targets a build whose image is not among the two references is skipped with the reason `image not provided: <build>`.
-2. Reports, per contract and per test.
-   - Contracts that pass on old and fail on new — a regression.
-   - Contracts that fail on old and pass on new — a repair.
-   - Contracts that fail on both — an unrelated failure, listed but not counted.
-   - Warnings present on new and absent on old, and the reverse.
-3. Prints the discovery diff of the two references (below).
-4. Exits `0` when the runs completed, `2` on a usage error. Regressions are reported, never enforced: the compare mode is a reporting tool.
+The tool runs the suite twice through the runner, with the option `--image` and the labels `cmpold` and `cmpnew`. The unit tier runs on both sides. It then compares, per contract file and test:
+
+- Contracts that pass on old and fail on new — a regression.
+- Contracts that fail on old and pass on new — a repair.
+- Contracts that fail on both — an unrelated failure, listed but not counted.
+- Warnings present on new and absent on old, and the reverse.
+
+Tests are matched by contract file and test name. A skip on both sides is not a finding.
+
+The report has these sections, in this order: regressions, repairs, unrelated failures, warnings, discovery diff, and at the end "not compared". The "not compared" section lists one line `image not provided: <build>: <contract file>` for every contract file whose builds include none of the compared builds.
+
+The discovery diff reads the nginx configuration and the supervisord configuration inside a booted container of each reference, because the templates are rendered at boot. These containers carry the label `nl-test.suite=compare` and are removed.
+
+Exit codes: `0` when the runs completed, `2` on a usage error or when a side could not run. Regressions are reported, never enforced: the compare mode is a reporting tool.
 
 The report goes to stdout in a stable, greppable layout: one header per section, one line per finding. The exact layout is free to change; it is not part of the stable surface.
 
@@ -44,5 +50,7 @@ Rules:
 ## Relationship to the contracts
 
 The contracts are the gate; the discovery diff replaces a golden tier. A maintainer who wants to know what a change touches runs the compare mode. A CI run that wants to know whether behaviour survived runs the suite. The two share the helpers of `tests/lib/`. The compare mode reuses the warning-set helper, so the warning report and the contract assertions classify lines identically.
+
+The warning-set helper records every line it classifies. When the environment variable `NL_TEST_OBSERVED_WARNINGS` names a file, the helper appends the recorded lines to that file at process exit. The runner sets the variable per contract file and stores the lines in the report entry as `observedWarnings`. The exports of the helper do not change.
 
 Usage is documented in `tests/README.md` (phase 5, [`04-09-documentation.md`](04-09-documentation.md)).

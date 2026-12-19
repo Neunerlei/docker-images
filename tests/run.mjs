@@ -61,7 +61,6 @@ async function main() {
     options = parseArgs(process.argv.slice(2));
     for (const build of options.builds) resolveBuild(build);
     for (const build of options.images.keys()) resolveBuild(build);
-    if (options.report !== null) options.report = assertReportPathOutsideCheckout(options.report);
   } catch (error) {
     return setupError(error.message);
   }
@@ -96,6 +95,17 @@ async function main() {
     } catch (error) {
       if (error?.setupError) return setupError(error.message);
       throw error;
+    }
+  }
+
+  // The report path is a run option: --list ignores the option entirely (it
+  // neither validates nor writes a report), so this validation sits behind
+  // the list branch.
+  if (options.report !== null) {
+    try {
+      options.report = assertReportPathOutsideCheckout(options.report);
+    } catch (error) {
+      return setupError(error.message);
     }
   }
 

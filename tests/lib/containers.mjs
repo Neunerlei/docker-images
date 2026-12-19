@@ -45,12 +45,14 @@
 // carrying the suite label, registered for cleanup. On a user-defined network
 // /etc/resolv.conf names the embedded DNS 127.0.0.11.
 //
-// The optional `dns` field of a spec is an array of DNS server addresses;
-// every entry becomes one --dns argument of docker create. It is only
-// meaningful together with a `network` — on a user-defined network the
-// embedded DNS forwards external queries to these servers — and it is the
-// plumbing the resolver-area contracts use to point a container at a sibling
-// resolver.
+// The optional `dns` field of a spec is an array of DNS server addresses —
+// the nameservers of the container; every entry becomes one --dns argument
+// of docker create. Without a `network` (the container starts with
+// --network none) Docker writes the servers into /etc/resolv.conf directly,
+// exactly and in order — the multi-nameserver case of the resolver-area
+// contracts, which use `dns` deliberately without a network; on a
+// user-defined network the embedded DNS forwards external queries to these
+// servers instead.
 //
 // Stable surface (01-01-contracts-and-stability.md): this module exports
 // exactly startDetached(spec), runAttached(spec), exec(handle, cmd, options),
@@ -89,9 +91,10 @@ const networkCounters = new Map();
  *   - `mounts` adds bind mounts of suite-created directories, suite volumes
  *     and tmpfs mounts (see "Mounts" below and 04-02-build-and-environment.md).
  *   - `readOnly` makes the root filesystem of the container read-only.
- *   - `dns` adds one --dns argument per entry: the DNS servers of the
- *     container. Only meaningful together with a `network` (see "Container
- *     lifecycle" above).
+ *   - `dns` adds one --dns argument per entry: the nameservers of the
+ *     container. Without a `network` Docker writes them into /etc/resolv.conf
+ *     directly (the multi-nameserver case of the resolver contract); on a
+ *     user-defined network the embedded DNS forwards to them.
  * @returns {Promise<{ name: string, image: string }>} the handle; bootLog()
  *   reads the collected streams from it.
  */

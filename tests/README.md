@@ -192,7 +192,7 @@ Everything listed here is a stable surface. **A change to one of them updates th
 | The command surface — the options and exit codes of section 2 | [`run.mjs`](run.mjs) |
 | The layout and naming — section 3; contract files end in `.test.mjs`, a migration contract file is named after its guide or layer, a bats file is named after its subject library, `// Builds:` is the first line of a contract | the `tests/` tree |
 | The label and tag namespace — every Docker resource carries the label `nl-test.suite=<label>` or a name starting with `nl-test-`; tags `nl-test/<build>:<label>`, `nl-test-unit/<build>:<label>`, `nl-test-consumer/<slug>:<label>`; the suite never creates a `neunerlei/` tag and never pushes | [`lib/builds.mjs`](lib/builds.mjs), [`lib/containers.mjs`](lib/containers.mjs) |
-| The helper surface — contracts import only from `tests/lib/`, `node:test`, and `node:assert/strict`; the table below | [`lib/`](lib/builds.mjs) |
+| The helper surface — contracts import only from `tests/lib/`, `node:test`, and `node:assert/strict`; the coverage ledger additionally imports `node:fs`, `node:path`, `node:url`, and its registry; the table below | [`lib/`](lib/builds.mjs) |
 | The contract anatomy as an interface — section 4; at run time the runner compares the declared test names with the tests that ran, and a mismatch fails the contract file | [`run.mjs`](run.mjs) |
 
 Helper modules and their exports:
@@ -203,7 +203,7 @@ Helper modules and their exports:
 | [`lib/image-build.mjs`](lib/image-build.mjs) | `buildImage(build, {label})`, `buildUnitImage(build, {label, base})`, `buildConsumerImage({base, dockerfile, slug, label})` |
 | [`lib/containers.mjs`](lib/containers.mjs) | `startDetached({image, name, cmd?, env?, custom?, network?, mounts?, readOnly?, dns?})`, `runAttached({image, name, cmd, env?, custom?, network?, mounts?, readOnly?, dns?})`, `exec(handle, cmd, options)`, `stateOf(handle)`, `stop(handle, {timeoutSeconds?})`, `createNetwork(slug)`, `remove(handle)`, `removeLeftovers(label)` |
 | [`lib/boot.mjs`](lib/boot.mjs) | `waitUntilReady(container, {http?})`, `envOf(container, name)`, `renderedNginxConfig(container)` |
-| [`lib/wait.mjs`](lib/wait.mjs) | `pollUntil(tryFn, {deadlineMs, intervalMs})` |
+| [`lib/wait.mjs`](lib/wait.mjs) | `pollUntil(tryFn, {deadlineMs, intervalMs?})` |
 | [`lib/boot-log.mjs`](lib/boot-log.mjs) | `bootLog(handle)`, `warningLines(log)`, `assertWarningSet(log, phrases)` |
 | [`lib/consumer-setup.mjs`](lib/consumer-setup.mjs) | `createConsumerSetup({files, env})` |
 

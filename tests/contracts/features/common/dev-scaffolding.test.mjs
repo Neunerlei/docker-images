@@ -3,7 +3,7 @@
 // Spec: docs/common.md › "The Custom Directory"
 // Spec: docs/nginx.md › "1.2 Per-Service Snippets (Proxy Mode Only)"
 // Tests: development scaffolds the customization skeleton on an empty custom mount
-// Tests: a production boot leaves an empty custom mount empty
+// Tests: a production boot does not create the customization skeleton
 
 // Feature contract for the dev-mode custom-directory scaffolding.
 //
@@ -18,18 +18,28 @@
 //   documentation adds for this image: nginx/proxy/ (docs/nginx.md › "1.2
 //   Per-Service Snippets (Proxy Mode Only)").
 // - The negative case: the scaffolding is the dev-mode scaffolding, so a
-//   production boot (ENVIRONMENT unset) leaves an empty custom mount empty.
+//   production boot (ENVIRONMENT unset) does not create the customization
+//   skeleton directories.
 //
-// The empty /container/custom directory is a suite-created volume (the mounts
-// field of the container helpers creates it under the suite namespace and
-// registers it for cleanup): the scaffolder writes into the mount as root, so a
-// bind mount of a suite temporary directory would leave root-owned files the
-// runner's cleanup cannot remove. A fresh volume is an empty mounted directory,
-// which is what the documentation promises.
+// The empty /container/custom mount of the development test is a suite-created
+// volume (the mounts field of the container helpers creates it under the suite
+// namespace and registers it for cleanup): the scaffolder writes the skeleton
+// as root, and a named volume is removed with `docker volume rm` whatever the
+// owner of its content, so no host directory is involved. The production test
+// mounts a bind directory instead (createConsumerSetup(), registered for
+// cleanup): a named volume is initialized from the image's content at the
+// mount path, so a consumer image that ships its own files under
+// /container/custom would list directories the boot never created — a bind
+// mount shadows the image path with an empty directory, so its listing shows
+// only what the boot wrote. The runner removes that directory: empty when the
+// boot keeps the promise, through the container-based removal (removeDir in
+// tests/run.mjs empties a registered directory that holds root-owned files
+// through a throwaway container) when a regressed boot has written into it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
 import { startDetached, exec, remove } from '../../../lib/containers.mjs';
+import { createConsumerSetup } from '../../../lib/consumer-setup.mjs';
 import { waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
 
@@ -84,24 +94,47 @@ test('development scaffolds the customization skeleton on an empty custom mount'
   }
 });
 
-test('a production boot leaves an empty custom mount empty', async (t) => {
+test('a production boot does not create the customization skeleton', async (t) => {
   const image = targetOrSkip(t, 'nginx');
   if (image === null) return;
+  // An empty custom directory the image cannot initialize: a bind mount of a
+  // suite-created temporary directory (createConsumerSetup(), registered for
+  // cleanup). A named volume would be initialized from the image's content at
+  // /container/custom, so a consumer image that ships its own files there
+  // would list skeleton directories the boot never created; the bind mount
+  // shadows the image path with an empty directory. The production boot
+  // writes nothing, so the runner removes the empty directory with the file's
+  // other resources.
+  const custom = createConsumerSetup({ files: {}, env: {} });
   const c = await startDetached({
     image,
     name: 'dev-scaffolding-prod',
-    mounts: [{ type: 'volume', name: 'custom-skeleton-prod', target: '/container/custom' }],
+    mounts: [{ type: 'bind', source: custom.dir, target: '/container/custom' }],
   });
   try {
     await waitUntilReady(c);
+    // The documented customization skeleton (docs/common.md › "The Custom
+    // Directory"), plus the image-specific nginx/proxy/ of docs/nginx.md ›
+    // "1.2 Per-Service Snippets (Proxy Mode Only)" — the same list the
+    // development test above asserts.
+    const skeleton = [
+      '/container/custom/certs',
+      '/container/custom/entrypoint',
+      '/container/custom/env',
+      '/container/custom/nginx',
+      '/container/custom/nginx/global',
+      '/container/custom/nginx/location',
+      '/container/custom/nginx/proxy',
+    ];
     const actual = await customDirectoryEntries(c);
+    const created = skeleton.filter((dir) => actual.includes(dir));
     assert.deepEqual(
-      actual,
+      created,
       [],
       [
-        'docs/common.md › "The ENVIRONMENT Switch": the scaffolding is the dev-mode scaffolding ("In development, mounting an empty /container/custom directory is enough to get the full customization skeleton created"), so a production boot does not scaffold.',
-        'expected an empty /container/custom on a production boot, got:',
-        actual.join('\n') === '' ? '(empty)' : actual.join('\n'),
+        'docs/common.md › "The ENVIRONMENT Switch": the scaffolding is the dev-mode scaffolding ("In development, mounting an empty /container/custom directory is enough to get the full customization skeleton created on boot"), so a production boot does not create the skeleton.',
+        `expected none of the skeleton directories ${JSON.stringify(skeleton)} to exist, created: ${JSON.stringify(created)}`,
+        `actual directory listing:\n${actual.join('\n')}`,
       ].join('\n'),
     );
     // No documentation promise announces a warning for the production boot:

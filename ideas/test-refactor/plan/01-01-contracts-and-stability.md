@@ -45,7 +45,7 @@ The layout of [`04-01-suite-layout.md`](04-01-suite-layout.md) is stable. The na
 
 ## The label and tag namespace
 
-All Docker resources the suite creates carry the label `nl-test.suite=<label>` or a name that starts with `nl-test-`. The label is `local`, or the CI run id when `NL_TEST_LABEL` is set. The runner gives every selected contract file its number through the environment variable `NL_TEST_FILE_ID`, so two contract files may use the same slug. Without the variable (a file run directly with `node --test`), the file id is `0`. The namespace is stable:
+All Docker resources the suite creates carry the label `nl-test.suite=<label>` or a name that starts with `nl-test-`. The label is `local`, or the CI run id when `NL_TEST_LABEL` is set; the compare tool uses its own labels (`compare`, `cmpold`, `cmpnew`), see [`04-08-compare-and-discovery.md`](04-08-compare-and-discovery.md). The runner gives every selected contract file its number through the environment variable `NL_TEST_FILE_ID`, so two contract files may use the same slug. Without the variable (a file run directly with `node --test`), the file id is `0`. The namespace is stable:
 
 | Kind | Pattern | Example |
 |---|---|---|
@@ -66,9 +66,9 @@ Contracts import only from `tests/lib/`, `node:test`, and `node:assert/strict`. 
 |---|---|
 | `tests/lib/builds.mjs` | `BUILDS`, `resolveBuild(name)`, `resolveTarget(build)`, `targetOrSkip(t, build)`, `selectedBuilds()`, `BuildNotSelected` |
 | `tests/lib/image-build.mjs` | `buildImage(build, {label})`, `buildUnitImage(build, {label, base})`, `buildConsumerImage({base, dockerfile, slug, label})` |
-| `tests/lib/containers.mjs` | `startDetached({image, name, cmd?, env?, custom?, network?, mounts?, readOnly?, dns?})`, `runAttached({image, name, cmd, env?, custom?, network?, mounts?, readOnly?, dns?})`, `exec(handle, cmd, options)`, `stateOf(handle)`, `stop(handle, {timeoutSeconds})`, `createNetwork(slug)`, `remove(handle)`, `removeLeftovers(label)` |
-| `tests/lib/boot.mjs` | `waitUntilReady(container, {http})`, `envOf(container, name)`, `renderedNginxConfig(container)` |
-| `tests/lib/wait.mjs` | `pollUntil(tryFn, {deadlineMs, intervalMs})` |
+| `tests/lib/containers.mjs` | `startDetached({image, name, cmd?, env?, custom?, network?, mounts?, readOnly?, dns?})`, `runAttached({image, name, cmd, env?, custom?, network?, mounts?, readOnly?, dns?})`, `exec(handle, cmd, options)`, `stateOf(handle)`, `stop(handle, {timeoutSeconds?})`, `createNetwork(slug)`, `remove(handle)`, `removeLeftovers(label)` |
+| `tests/lib/boot.mjs` | `waitUntilReady(container, {http?})`, `envOf(container, name)`, `renderedNginxConfig(container)` |
+| `tests/lib/wait.mjs` | `pollUntil(tryFn, {deadlineMs, intervalMs?})` |
 | `tests/lib/boot-log.mjs` | `bootLog(handle)`, `warningLines(log)`, `assertWarningSet(log, phrases)` |
 | `tests/lib/consumer-setup.mjs` | `createConsumerSetup({files, env})` |
 
@@ -98,7 +98,7 @@ Every contract file follows the same shape. The shape is an interface; [`04-03-c
 
    The `// Builds:` line is the first line of the file.
 2. There is exactly one `// Tests:` line per test, with the exact string literal that the test passes as the first argument of `test()`. Test names are unique inside a file.
-3. Imports from `tests/lib/`, `node:test`, `node:assert/strict` only.
+3. Imports from `tests/lib/`, `node:test`, `node:assert/strict` only. The coverage ledger also imports `node:fs`, `node:path`, `node:url` and its registry.
 4. No recorded output, no sleep, no wall-clock assertion, no retry.
 
 `--list` and the coverage ledger read the header as text and never import the file. At run time the runner compares the declared names with the tests that ran. A declared name that did not run, or a test that ran but is not declared, fails the contract file. The failure message lists the difference.

@@ -150,7 +150,7 @@ Eleven sub-phases. Their files are disjoint, so the sub-phases can run in parall
 
 ## Phase 5 — Documentation and coverage check
 
-> **Status (2026-12-18):** Tasks 5.1 to 5.3 are done. Task 5.4 is done. The reviewer compared the previous suite with the new contracts: of 60 previous scenarios, 44 are covered in their documented substance. 16 documented behaviours have no contract yet. 13 behaviours the previous suite pinned are documented nowhere. 12 mechanics were dropped on purpose. Task 5.5 is in progress: contracts for the 16 behaviours, in two groups (environment files and derivation; workers, build mode and ownership).
+> **Status (2026-12-19):** Tasks 5.1 to 5.4 are done. Tasks 5.5.1 to 5.5.12 are done (2026-12-19): 18 tests in 11 contract files, 3 of the files new. The coverage ledger stays green.
 
 | # | Task | Dependencies | Notes |
 |---|---|---|---|
@@ -184,6 +184,8 @@ Eleven sub-phases. Their files are disjoint, so the sub-phases can run in parall
 **Acceptance:** The 16 behaviours have assertions in their contract files. The coverage-check section of [`04-05-feature-coverage.md`](04-05-feature-coverage.md) and the task list agree.
 
 ## Phase 6 — Close
+
+> **Status (2026-12-19):** Task 6.1 is done. The final review checked the criteria, the stable surfaces and the documentation pieces. Its findings are applied: the over-asserting contract, the validation of `--report` in list mode, a stale comment, documentation pointers. Task 6.2 is open: the maintainer decides whether the plan directory stays in the repository.
 
 | # | Task | Dependencies | Notes |
 |---|---|---|---|

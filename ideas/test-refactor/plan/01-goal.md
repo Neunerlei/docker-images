@@ -38,3 +38,18 @@ The numbers are measured facts from the former suite.
 - **S6:** The full suite passes twice in a row on a developer machine and in CI, with no manual step between the runs.
 - **S7:** The full suite runs in at most 10 minutes per build on a GitHub-hosted runner. This is a target. Phase 1 measures the real time and records it in [`07-open-questions.md`](07-open-questions.md).
 - **S8:** No test asserts on wall-clock time. No test uses a fixed sleep. Every wait is a poll with a deadline.
+
+## 1.3 Evidence of 2026-12-19
+
+The final review (task 6.1) ended with the verdict **ready with findings**; the findings are applied. The table records the verdict per criterion:
+
+| Criterion | Verdict | Evidence |
+|---|---|---|
+| S1 | Met | The final review found no recorded output in `tests/` and no update command. |
+| S2 | Met locally | A consumer image with one added file under `/container/custom/` changed zero test files. The review found one contract that asserted an undocumented fact (an empty `/container/custom` after a production boot); the contract was corrected to the documented promise (no skeleton directory after a production boot). |
+| S3 | Met locally | The images built from `library/nginx:1.29.2-trixie` (the oldest patch tag of the line) and `library/nginx:1.29.8-trixie` (the newest) both passed the nginx suite with zero changes to test files. |
+| S4 | Met | The coverage ledger maps every layer, guide, and note, and stays green. |
+| S5 | Met | A failure names the contract, the expected value, and the actual value, and prints one re-run command. |
+| S6 | Met locally | The full suite passed twice in a row on the maintainer's machine. The run in CI is open until the maintainer pushes the branch. |
+| S7 | Met locally | The full suite runs locally within the target; the measurement on a GitHub-hosted runner is open. Note: a build from the older patch tag took 1325 s because of the `apt upgrade` of 64 packages on an old base; the test phase stayed at 303 s for nginx. |
+| S8 | Met | No test uses a fixed sleep, and every wait is a poll with a deadline. |

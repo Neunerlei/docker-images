@@ -2,6 +2,7 @@
 // Spec: docs/common.md › "NGINX DNS Resolution"
 // Tests: the resolver directive is filled from the container nameservers with the documented defaults
 // Tests: NGINX_RESOLVER overrides the detected servers and the timeout knobs tune the directive
+// Tests: the resolver detection collects several nameservers in order
 
 // Feature contract for the NGINX resolver configuration.
 //
@@ -113,6 +114,47 @@ test('NGINX_RESOLVER overrides the detected servers and the timeout knobs tune t
       /^resolver_timeout 2s;$/m,
       'docs/common.md › "NGINX DNS Resolution": NGINX_RESOLVER_TIMEOUT sets the query timeout of the resolver '
         + `directive; expected the line "resolver_timeout 2s;" in the nginx -T dump, got:\n${config.slice(0, 2000)}`,
+    );
+    assertWarningSet(await bootLog(c), []);
+  } finally {
+    await remove(c);
+  }
+});
+
+test('the resolver detection collects several nameservers in order', async (t) => {
+  const image = targetOrSkip(t, 'nginx');
+  if (image === null) return;
+  // Two --dns servers without a network (the helpers' default): Docker writes
+  // the --dns servers into /etc/resolv.conf exactly, in the given order — on
+  // a user-defined network /etc/resolv.conf would always name only the
+  // embedded DNS 127.0.0.11. The detection reads the nameserver lines in
+  // order (docs/common.md › "NGINX DNS Resolution": the snippet is filled
+  // from the container's actual nameservers). The addresses are TEST-NET-1
+  // documentation addresses (RFC 5737), deterministic inputs.
+  const c = await startDetached({ image, name: 'resolver-multi-dns', dns: ['192.0.2.10', '192.0.2.11'] });
+  try {
+    await waitUntilReady(c);
+
+    // The input of the fill: both --dns servers, in this order.
+    const resolvConf = await exec(c, ['cat', '/etc/resolv.conf']);
+    const nameservers = resolvConf.stdout.split('\n')
+      .filter((line) => line.startsWith('nameserver '))
+      .map((line) => line.slice('nameserver '.length).trim());
+    assert.deepEqual(
+      nameservers,
+      ['192.0.2.10', '192.0.2.11'],
+      'docs/common.md › "NGINX DNS Resolution": without a network the container nameservers are the --dns servers, in the given order; expected ["192.0.2.10", "192.0.2.11"], got:\n'
+        + JSON.stringify(nameservers) + '\nin:\n' + resolvConf.stdout.slice(0, 1000),
+    );
+
+    // The resolver directive lists both addresses in this order, with the
+    // documented default valid= TTL (30s).
+    const config = await renderedNginxConfig(c);
+    assert.match(
+      config,
+      /^resolver 192\.0\.2\.10 192\.0\.2\.11 valid=30s;$/m,
+      'docs/common.md › "NGINX DNS Resolution": the resolver detection collects several nameservers in order — the resolver directive lists both --dns servers in resolv.conf order; expected the line "resolver 192.0.2.10 192.0.2.11 valid=30s;" in the nginx -T dump, got:\n'
+        + config.slice(0, 2000),
     );
     assertWarningSet(await bootLog(c), []);
   } finally {

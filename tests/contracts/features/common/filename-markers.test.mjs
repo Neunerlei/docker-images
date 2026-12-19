@@ -1,7 +1,9 @@
 // Builds: nginx
 // Spec: docs/common.md › "Filename Markers"
+// Spec: docs/migration/2026-11-17-environment-pipeline.md › "What Changed"
 // Tests: prod, env-*, and mode-* markers select custom files by AND groups in a production boot
 // Tests: the https marker selects files when the service protocol is https
+// Tests: feat-* markers select env files by the image feature registry
 
 // Feature contract for the file name markers.
 //
@@ -35,7 +37,7 @@ import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
 import { createConsumerSetup } from '../../../lib/consumer-setup.mjs';
 import { startDetached, exec, remove } from '../../../lib/containers.mjs';
-import { waitUntilReady } from '../../../lib/boot.mjs';
+import { envOf, waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
 
 const RENDERED_DIR = '/etc/nginx/snippets/custom.d';
@@ -140,6 +142,49 @@ test('the https marker selects files when the service protocol is https', async 
     // with the documented warning (docs/common.md › "SSL Certificates") —
     // exactly one classified line.
     assertWarningSet(await bootLog(c), [WARNING_SELF_SIGNED]);
+  } finally {
+    await remove(c);
+  }
+});
+
+test('feat-* markers select env files by the image feature registry', async (t) => {
+  const image = targetOrSkip(t, 'nginx');
+  if (image === null) return;
+  // docs/migration/2026-11-17-environment-pipeline.md › "What Changed": the
+  // feature registry is decided before the env files are marker-filtered
+  // (step 3 of the boot sequence), so the `feat-*` markers "keep working on
+  // env files". docs/common.md › "Filename Markers" supplies the marker
+  // syntax (AND-groups split by dots). This image registers the supervisor
+  // feature (read from the source, as the rules allow): the file whose name
+  // carries .feat-supervisor. is selected, the one naming a feature the
+  // image does not register is not — the absence is the observable.
+  const setup = createConsumerSetup({
+    files: {
+      'env/10-sup.feat-supervisor.env': 'MY_FEAT_SUPERVISOR_ENV=loaded\n',
+      'env/20-missing.feat-doesnotexist.env': 'MY_FEAT_MISSING_ENV=loaded\n',
+    },
+    env: {},
+  });
+  const c = await startDetached({ image, name: 'filename-markers-feat', custom: setup, env: setup.env });
+  try {
+    await waitUntilReady(c);
+
+    const loaded = await envOf(c, 'MY_FEAT_SUPERVISOR_ENV');
+    assert.equal(
+      loaded,
+      'loaded',
+      'docs/migration/2026-11-17-environment-pipeline.md › "What Changed" (docs/common.md › "Filename Markers"): the feat-* markers select env files — the .feat-supervisor.-marked env file is selected by the supervisor feature of the image and its auto-exported variable is set; expected "loaded", got:\n'
+        + JSON.stringify(loaded),
+    );
+    const missing = await envOf(c, 'MY_FEAT_MISSING_ENV');
+    assert.equal(
+      missing,
+      '',
+      'docs/migration/2026-11-17-environment-pipeline.md › "What Changed" (docs/common.md › "Filename Markers"): the .feat-doesnotexist.-marked env file names a feature the image does not register, so it is not selected and its variable never reaches the container; expected an empty value, got:\n'
+        + JSON.stringify(missing),
+    );
+
+    assertWarningSet(await bootLog(c), []);
   } finally {
     await remove(c);
   }

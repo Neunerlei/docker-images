@@ -7,6 +7,7 @@
 // Tests: case-colliding command keys abort the boot
 // Tests: a line break in the command aborts the boot
 // Tests: a non-integer stop wait aborts the boot
+// Tests: an explicit PROXY_<KEY>_STOP_WAIT_SECS renders as the program's stopwaitsecs, default 10
 
 // Feature contracts for the supervisor semantics of PROXY_<KEY>_COMMAND
 // backends (docs/nginx.md › "Backends inside the container").
@@ -342,4 +343,86 @@ test('a non-integer stop wait aborts the boot', async (t) => {
     'docs/nginx.md › "Backends inside the container": PROXY_<KEY>_STOP_WAIT_SECS must be a plain integer — anything else aborts the boot with a named error (exit 1); expected exit code 1, got ' + run.exitCode,
   );
   assertWarningSet({ stdout: run.stdout, stderr: run.stderr }, [STOP_WAIT_PHRASE]);
+});
+
+test('an explicit PROXY_<KEY>_STOP_WAIT_SECS renders as the program\'s stopwaitsecs, default 10', async (t) => {
+  const image = targetOrSkip(t, 'nginx');
+  if (image === null) return;
+  // docs/nginx.md › "Backends inside the container": "PROXY_<KEY>_STOP_WAIT_SECS
+  // (default 10) is rendered as the program's stopwaitsecs: how long the
+  // backend may finish after SIGTERM." Two sub-cases, one per value: the
+  // explicit value renders verbatim, the absent variable renders the
+  // documented default.
+  const explicitSetup = createConsumerSetup({
+    files: {},
+    env: {
+      PROXY_APP_COMMAND: 'sleep infinity',
+      PROXY_APP_PORT: '9',
+      PROXY_APP_STOP_WAIT_SECS: '75',
+    },
+  });
+  const explicit = await startDetached({
+    image,
+    name: 'proxy-command-stopwait-explicit',
+    custom: explicitSetup,
+    env: explicitSetup.env,
+  });
+  try {
+    await waitUntilReady(explicit);
+    const file = await programFile(explicit, 'app');
+    assert.equal(
+      file.exitCode,
+      0,
+      'docs/nginx.md › "Backends inside the container": the program is rendered to /etc/supervisor/conf.d/proxy-<key>.conf; expected exit code 0 for reading it, got ' + file.exitCode,
+    );
+    assert.ok(
+      file.stdout.includes('stopwaitsecs=75\n'),
+      [
+        'docs/nginx.md › "Backends inside the container": an explicit PROXY_<KEY>_STOP_WAIT_SECS is rendered as the program\'s stopwaitsecs.',
+        'expected "stopwaitsecs=75" in /etc/supervisor/conf.d/proxy-app.conf (PROXY_APP_STOP_WAIT_SECS=75), got:\n'
+          + (file.stdout.trim() === '' ? '(empty file)' : file.stdout.trim()),
+      ].join(' '),
+    );
+
+    // No documentation promise announces a warning for this boot: [].
+    assertWarningSet(await bootLog(explicit), []);
+  } finally {
+    await remove(explicit);
+  }
+
+  const defaultSetup = createConsumerSetup({
+    files: {},
+    env: {
+      PROXY_APP_COMMAND: 'sleep infinity',
+      PROXY_APP_PORT: '9',
+    },
+  });
+  const fallback = await startDetached({
+    image,
+    name: 'proxy-command-stopwait-default',
+    custom: defaultSetup,
+    env: defaultSetup.env,
+  });
+  try {
+    await waitUntilReady(fallback);
+    const file = await programFile(fallback, 'app');
+    assert.equal(
+      file.exitCode,
+      0,
+      'docs/nginx.md › "Backends inside the container": the program is rendered to /etc/supervisor/conf.d/proxy-<key>.conf; expected exit code 0 for reading it, got ' + file.exitCode,
+    );
+    assert.ok(
+      file.stdout.includes('stopwaitsecs=10\n'),
+      [
+        'docs/nginx.md › "Backends inside the container": without the variable the program renders the documented default stopwaitsecs of 10 seconds.',
+        'expected "stopwaitsecs=10" in /etc/supervisor/conf.d/proxy-app.conf (no PROXY_APP_STOP_WAIT_SECS set), got:\n'
+          + (file.stdout.trim() === '' ? '(empty file)' : file.stdout.trim()),
+      ].join(' '),
+    );
+
+    // No documentation promise announces a warning for this boot: [].
+    assertWarningSet(await bootLog(fallback), []);
+  } finally {
+    await remove(fallback);
+  }
 });

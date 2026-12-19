@@ -1,7 +1,11 @@
 // Builds: node-nginx
 // Spec: docs/node-nginx.md › "ENVIRONMENT and `NODE_ENV` Derivation"
+// Spec: docs/common.md › "The ENVIRONMENT Switch"
+// Spec: docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"
+// Spec: docs/migration/2026-11-17-environment-pipeline.md › "Markers"
 // Tests: NODE_ENV derives from ENVIRONMENT
 // Tests: an explicit NODE_ENV always wins over the derived value
+// Tests: an env-file ENVIRONMENT=dev re-derives NODE_ENV and ENVIRONMENT is normalized
 
 // Feature contract for the node-nginx NODE_ENV derivation (area 3.2).
 // docs/node-nginx.md › "ENVIRONMENT and `NODE_ENV` Derivation":
@@ -19,6 +23,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
+import { createConsumerSetup } from '../../../lib/consumer-setup.mjs';
 import { startDetached, remove } from '../../../lib/containers.mjs';
 import { envOf, waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
@@ -78,6 +83,39 @@ test('an explicit NODE_ENV always wins over the derived value', async (t) => {
       environment,
       'production',
       'docs/node-nginx.md › "ENVIRONMENT and `NODE_ENV` Derivation": the explicit NODE_ENV does not change the container ENVIRONMENT itself; expected "production", got:\n'
+        + JSON.stringify(environment),
+    );
+    assertWarningSet(await bootLog(c), []);
+  } finally {
+    await remove(c);
+  }
+});
+
+test('an env-file ENVIRONMENT=dev re-derives NODE_ENV and ENVIRONMENT is normalized', async (t) => {
+  const image = targetOrSkip(t, 'node-nginx');
+  if (image === null) return;
+  // docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on
+  // Rebuild" (the security note): an env file with ENVIRONMENT=development
+  // was previously ignored for every derived application variable; since the
+  // pipeline rebuild it applies for real — the runtime family derives again.
+  // The file carries the documented short form dev; the guide's "Markers"
+  // section promises the pipeline normalizes it to development.
+  const setup = createConsumerSetup({ files: { 'env/10-env.env': 'ENVIRONMENT=dev\n' }, env: {} });
+  const c = await startDetached({ image, name: 'node-env-file-dev', custom: setup, env: setup.env });
+  try {
+    await waitUntilReady(c);
+    const nodeEnv = await envOf(c, 'NODE_ENV');
+    assert.equal(
+      nodeEnv,
+      'development',
+      'docs/node-nginx.md › "ENVIRONMENT and `NODE_ENV` Derivation" (env-file case, docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"): an env-file ENVIRONMENT=dev re-derives NODE_ENV; expected "development", got:\n'
+        + JSON.stringify(nodeEnv),
+    );
+    const environment = await envOf(c, 'ENVIRONMENT');
+    assert.equal(
+      environment,
+      'development',
+      'docs/migration/2026-11-17-environment-pipeline.md › "Markers": an env-file ENVIRONMENT=dev is normalized to development during the pipeline; expected "development", got:\n'
         + JSON.stringify(environment),
     );
     assertWarningSet(await bootLog(c), []);

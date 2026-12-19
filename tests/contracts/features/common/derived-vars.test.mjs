@@ -2,9 +2,11 @@
 // Spec: docs/common.md › "MAX_UPLOAD_SIZE and Friends"
 // Spec: docs/common.md › "Path Composition"
 // Spec: docs/nginx.md › "Configuration via Environment Variables"
+// Spec: docs/nginx.md › "Configuration via Environment Variables" › row NGINX_CLIENT_MAX_BODY_SIZE
 // Tests: MAX_UPLOAD_SIZE_BYTES parses MAX_UPLOAD_SIZE
 // Tests: DOCKER_SERVICE_ABS_PATH composes the project and service path
 // Tests: NGINX_KEEPALIVE_TIMEOUT is derived from the proxy timeouts
+// Tests: the derived body size renders as client_max_body_size in the running configuration
 
 // Feature contract for the boot-time derived variables (area 3.2, shared
 // behaviour on the reference image nginx). The inputs are container-environment
@@ -27,8 +29,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
+import { createConsumerSetup } from '../../../lib/consumer-setup.mjs';
 import { startDetached, remove } from '../../../lib/containers.mjs';
-import { envOf, waitUntilReady } from '../../../lib/boot.mjs';
+import { envOf, renderedNginxConfig, waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
 
 test('MAX_UPLOAD_SIZE_BYTES parses MAX_UPLOAD_SIZE', async (t) => {
@@ -125,5 +128,38 @@ test('NGINX_KEEPALIVE_TIMEOUT is derived from the proxy timeouts', async (t) => 
     assertWarningSet(await bootLog(overridden), []);
   } finally {
     await remove(overridden);
+  }
+});
+
+test('the derived body size renders as client_max_body_size in the running configuration', async (t) => {
+  const image = targetOrSkip(t, 'nginx');
+  if (image === null) return;
+  // docs/nginx.md › "Configuration via Environment Variables" › row
+  // NGINX_CLIENT_MAX_BODY_SIZE: "Sets `client_max_body_size` in NGINX." The
+  // input comes from an env file (docs/migration/2026-11-17-environment-
+  // pipeline.md › "Behavior Changes on Rebuild": an env-file MAX_UPLOAD_SIZE
+  // now reaches NGINX_CLIENT_MAX_BODY_SIZE). The same table's MAX_UPLOAD_SIZE
+  // row scopes the body size to proxy mode ("all uploads need to pass through
+  // the proxy"), so the boot runs in proxy mode: PROXY_APP_CONTAINER selects
+  // the mode (the container environment only — image-env.sh), the backend is
+  // the closed loopback port 8080, and the readiness probe tolerates any
+  // status code (the dead upstream answers 502).
+  const setup = createConsumerSetup({
+    files: { 'env/10-upload.env': 'MAX_UPLOAD_SIZE=500M\n' },
+    env: { PROXY_APP_CONTAINER: '127.0.0.1', PROXY_APP_PORT: '8080' },
+  });
+  const c = await startDetached({ image, name: 'derived-body-size-render', custom: setup, env: setup.env });
+  try {
+    await waitUntilReady(c);
+    const config = await renderedNginxConfig(c);
+    assert.match(
+      config,
+      /^client_max_body_size 500M;$/m,
+      'docs/nginx.md › "Configuration via Environment Variables" › row NGINX_CLIENT_MAX_BODY_SIZE: the derived body size of an env-file MAX_UPLOAD_SIZE=500M renders as client_max_body_size in the running configuration; expected the line "client_max_body_size 500M;", got:\n'
+        + config.slice(0, 2000),
+    );
+    assertWarningSet(await bootLog(c), []);
+  } finally {
+    await remove(c);
   }
 });

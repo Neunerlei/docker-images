@@ -1,7 +1,11 @@
 // Builds: php-nginx
 // Spec: docs/php-nginx.md › "ENVIRONMENT, `APP_ENV` and `APP_DEBUG` Derivation"
+// Spec: docs/common.md › "The ENVIRONMENT Switch"
+// Spec: docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"
+// Spec: docs/migration/2026-11-17-environment-pipeline.md › "Markers"
 // Tests: APP_ENV derives from ENVIRONMENT and explicit values win
 // Tests: APP_DEBUG derives from ENVIRONMENT, PHP_PROD_DEBUG and APP_ENV; explicit values win
+// Tests: an env-file ENVIRONMENT=dev re-derives APP_ENV and APP_DEBUG and ENVIRONMENT is normalized
 
 // Feature contract for the php-nginx APP_ENV / APP_DEBUG derivations (area
 // 3.2). docs/php-nginx.md › "ENVIRONMENT, `APP_ENV` and `APP_DEBUG` Derivation":
@@ -25,6 +29,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
+import { createConsumerSetup } from '../../../lib/consumer-setup.mjs';
 import { startDetached, remove } from '../../../lib/containers.mjs';
 import { envOf, waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
@@ -122,6 +127,47 @@ test('APP_DEBUG derives from ENVIRONMENT, PHP_PROD_DEBUG and APP_ENV; explicit v
       '0',
       'docs/php-nginx.md › "ENVIRONMENT, `APP_ENV` and `APP_DEBUG` Derivation": an explicit APP_DEBUG always takes precedence over the value derived from ENVIRONMENT=development; expected "0", got:\n'
         + JSON.stringify(appDebug),
+    );
+    assertWarningSet(await bootLog(c), []);
+  } finally {
+    await remove(c);
+  }
+});
+
+test('an env-file ENVIRONMENT=dev re-derives APP_ENV and APP_DEBUG and ENVIRONMENT is normalized', async (t) => {
+  const image = targetOrSkip(t, 'php-nginx');
+  if (image === null) return;
+  // docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on
+  // Rebuild" (the security note): an env file with ENVIRONMENT=development
+  // was previously ignored for every derived application variable — APP_DEBUG
+  // stayed 0 and error output stayed suppressed; since the pipeline rebuild
+  // it applies for real. The file carries the documented short form dev; the
+  // guide's "Markers" section promises the pipeline normalizes it to
+  // development.
+  const setup = createConsumerSetup({ files: { 'env/10-env.env': 'ENVIRONMENT=dev\n' }, env: {} });
+  const c = await startDetached({ image, name: 'php-env-file-dev', custom: setup, env: setup.env });
+  try {
+    await waitUntilReady(c);
+    const appEnv = await envOf(c, 'APP_ENV');
+    assert.equal(
+      appEnv,
+      'dev',
+      'docs/php-nginx.md › "ENVIRONMENT, `APP_ENV` and `APP_DEBUG` Derivation" (env-file case, docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"): an env-file ENVIRONMENT=dev re-derives APP_ENV; expected "dev", got:\n'
+        + JSON.stringify(appEnv),
+    );
+    const appDebug = await envOf(c, 'APP_DEBUG');
+    assert.equal(
+      appDebug,
+      '1',
+      'docs/php-nginx.md › "ENVIRONMENT, `APP_ENV` and `APP_DEBUG` Derivation" (env-file case, docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"): an env-file ENVIRONMENT=dev re-derives APP_DEBUG (the security note: it previously stayed 0); expected "1", got:\n'
+        + JSON.stringify(appDebug),
+    );
+    const environment = await envOf(c, 'ENVIRONMENT');
+    assert.equal(
+      environment,
+      'development',
+      'docs/migration/2026-11-17-environment-pipeline.md › "Markers": an env-file ENVIRONMENT=dev is normalized to development during the pipeline; expected "development", got:\n'
+        + JSON.stringify(environment),
     );
     assertWarningSet(await bootLog(c), []);
   } finally {

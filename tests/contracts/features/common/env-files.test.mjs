@@ -1,5 +1,8 @@
 // Builds: nginx
 // Spec: docs/common.md › "Environment Files"
+// Spec: docs/common.md › "HTTP vs. HTTPS"
+// Spec: docs/common.md › "SSL Certificates"
+// Spec: docs/migration/2026-11-17-environment-pipeline.md › "What Changed"
 // Spec: docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"
 // Spec: docs/migration/2026-11-17-environment-pipeline.md › "Caveats"
 // Spec: docs/migration/2026-11-17-environment-pipeline.md › "Markers"
@@ -9,6 +12,8 @@
 // Tests: a ${VAR} reference in the same .env file sees the load-time pass-1 value
 // Tests: a derived variable set to exactly its default counts as not set and is recomputed
 // Tests: markers apply per pass and an env-file ENVIRONMENT=dev selects .dev.-marked .env.sh files
+// Tests: an env-file DOCKER_PROJECT_PROTOCOL=https renders the HTTPS configuration
+// Tests: a *.env.sh input reaches the derived upload variables
 
 // Feature contract for the environment files (area 3.2, shared behaviour on the
 // reference image nginx). docs/common.md › "Environment Files":
@@ -32,13 +37,25 @@
 //   `.env` pass. An env-file `ENVIRONMENT=dev` is normalized before the
 //   `.env.sh` pass, so `.dev.`-marked `.env.sh` files are selected."
 //
+// - "What Changed": the reordered pipeline loads the dynamic `*.env.sh` files
+//   (step 7) before the last derivation pass (step 8), so an exported
+//   `*.env.sh` input reaches the derived variables too.
+// - "Behavior Changes on Rebuild": "`DOCKER_PROJECT_PROTOCOL=https` → NGINX
+//   now really renders the HTTPS configuration (listen 443, redirect) when
+//   set in an env file." docs/common.md › "HTTP vs. HTTPS" promises the
+//   redirect 80→443 and the 443 listener; docs/common.md › "SSL Certificates"
+//   promises the self-signed generation "with a warning" when no certificates
+//   are shipped — the documented warning phrase is read from the source, as
+//   the rules allow (the same phrase the tls-direct contract asserts).
+//
 // Literals the documentation states only indirectly (the rules allow reading
 // the source for them, here they come from the migration guide): the byte
 // count of the 100M default is 104857600 (docs/migration/
 // 2026-11-17-environment-pipeline.md › "What Changed"), so the MiB parse gives
-// 500M → 500 × 1048576 = 524288000. Each env file is announced by the boot log
-// line "[ENTRYPOINT.custom-env] Loading: <file>" (the guide's Notes section;
-// stdout, so the load order is observable in the stream).
+// 500M → 500 × 1048576 = 524288000 and 300M → 300 × 1048576 = 314572800. Each
+// env file is announced by the boot log line "[ENTRYPOINT.custom-env]
+// Loading: <file>" (the guide's Notes section; stdout, so the load order is
+// observable in the stream).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { targetOrSkip } from '../../../lib/builds.mjs';
@@ -46,6 +63,14 @@ import { createConsumerSetup } from '../../../lib/consumer-setup.mjs';
 import { startDetached, exec, remove } from '../../../lib/containers.mjs';
 import { envOf, waitUntilReady } from '../../../lib/boot.mjs';
 import { bootLog, assertWarningSet } from '../../../lib/boot-log.mjs';
+
+const WARNING_SELF_SIGNED = 'WARNING: No custom SSL certificates found in /container/custom/certs. Generating self-signed certificates.';
+
+/** The status code of one HTTP answer, read from a curl -D - header dump. */
+function statusCodeOf(headersDump) {
+  const match = /^HTTP\/[\d.]+ (\d{3})/m.exec(headersDump);
+  return match === null ? null : match[1];
+}
 
 test('*.env files load in alphabetical order and their assignments are auto-exported', async (t) => {
   const image = targetOrSkip(t, 'nginx');
@@ -336,6 +361,108 @@ test('markers apply per pass and an env-file ENVIRONMENT=dev selects .dev.-marke
       '',
       'docs/common.md › "Environment Files" (caveat 3): the .prod.-marked .env.sh file does not match the development environment; expected an empty value, got:\n'
         + JSON.stringify(prodShell),
+    );
+
+    assertWarningSet(await bootLog(c), []);
+  } finally {
+    await remove(c);
+  }
+});
+
+test('an env-file DOCKER_PROJECT_PROTOCOL=https renders the HTTPS configuration', async (t) => {
+  const image = targetOrSkip(t, 'nginx');
+  if (image === null) return;
+  // docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on
+  // Rebuild": "DOCKER_PROJECT_PROTOCOL=https → NGINX now really renders the
+  // HTTPS configuration (listen 443, redirect) when set in an env file."
+  // docs/common.md › "HTTP vs. HTTPS": direct HTTPS means NGINX listens on
+  // 443 and redirects 80→443. No certificates are shipped, so docs/common.md
+  // › "SSL Certificates" applies: self-signed certificates are generated
+  // with a warning (development only) — the boot carries exactly that
+  // documented warning phrase.
+  const setup = createConsumerSetup({
+    // The file name avoids marker substrings outside marker groups: a group
+    // containing the known marker `https` (as `10-https` would) must satisfy
+    // it, and the clause `10-https` matches no marker condition — the file
+    // would be skipped unrendered.
+    files: { 'env/10-protocol.env': 'DOCKER_PROJECT_PROTOCOL=https\n' },
+    env: {},
+  });
+  const c = await startDetached({ image, name: 'env-files-https', custom: setup, env: setup.env });
+  try {
+    await waitUntilReady(c);
+
+    // The redirect: port 80 answers 301 with the https Location header.
+    const redirect = await exec(c, ['curl', '-s', '-D', '-', '-o', '/dev/null', 'http://127.0.0.1/']);
+    assert.equal(
+      statusCodeOf(redirect.stdout),
+      '301',
+      'docs/common.md › "HTTP vs. HTTPS" (env-file case, docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"): an env-file DOCKER_PROJECT_PROTOCOL=https renders the redirect — port 80 answers 301; expected "301", got:\n'
+        + redirect.stdout.slice(0, 1000),
+    );
+    assert.match(
+      redirect.stdout,
+      /^Location: https:\/\/127\.0\.0\.1\/$/m,
+      'docs/common.md › "HTTP vs. HTTPS" (env-file case, docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"): the port 80 answer redirects to the https URL; expected "Location: https://127.0.0.1/" in the response headers, got:\n'
+        + redirect.stdout.slice(0, 1000),
+    );
+
+    // The 443 listener answers with the documented default page (curl -k:
+    // the generated self-signed certificate is not from a public authority).
+    const tlsStatus = await exec(c, ['curl', '-k', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'https://127.0.0.1/']);
+    assert.equal(
+      tlsStatus.stdout.trim(),
+      '200',
+      'docs/common.md › "HTTP vs. HTTPS" (env-file case, docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"): an env-file DOCKER_PROJECT_PROTOCOL=https renders the 443 listener; expected HTTP 200 on https://127.0.0.1/, got '
+        + JSON.stringify(tlsStatus.stdout.trim()) + ' (curl exit code ' + tlsStatus.exitCode
+        + (tlsStatus.stderr.trim() === '' ? '' : `, stderr: ${tlsStatus.stderr.trim()}`) + ')',
+    );
+    const tlsBody = await exec(c, ['curl', '-k', '-s', 'https://127.0.0.1/']);
+    assert.ok(
+      tlsBody.stdout.includes('<title>NGINX</title>'),
+      'docs/common.md › "HTTP vs. HTTPS" (env-file case, docs/migration/2026-11-17-environment-pipeline.md › "Behavior Changes on Rebuild"): the 443 listener serves the documented default response; expected the default page marker "<title>NGINX</title>" in the response body, got:\n'
+        + tlsBody.stdout.slice(0, 1000),
+    );
+
+    // Without shipped certificates the boot generates self-signed ones with
+    // the documented warning (docs/common.md › "SSL Certificates") — exactly
+    // one classified line.
+    assertWarningSet(await bootLog(c), [WARNING_SELF_SIGNED]);
+  } finally {
+    await remove(c);
+  }
+});
+
+test('a *.env.sh input reaches the derived upload variables', async (t) => {
+  const image = targetOrSkip(t, 'nginx');
+  if (image === null) return;
+  // docs/migration/2026-11-17-environment-pipeline.md › "What Changed": the
+  // reordered pipeline loads the dynamic *.env.sh files (step 7) before the
+  // last derivation pass (step 8 — "the `.env.sh` inputs too"), so an
+  // exported *.env.sh input reaches the derived variables. The file must
+  // export explicitly (docs/common.md › "Environment Files"); 300M parses to
+  // 300 × 1048576 = 314572800 bytes.
+  const setup = createConsumerSetup({
+    files: { 'env/40-shell-upload.env.sh': 'export MAX_UPLOAD_SIZE=300M\n' },
+    env: {},
+  });
+  const c = await startDetached({ image, name: 'env-files-shell-derived', custom: setup, env: setup.env });
+  try {
+    await waitUntilReady(c);
+
+    const bytes = await envOf(c, 'MAX_UPLOAD_SIZE_BYTES');
+    assert.equal(
+      bytes,
+      '314572800',
+      'docs/migration/2026-11-17-environment-pipeline.md › "What Changed": a *.env.sh input reaches the derived variables — an exported MAX_UPLOAD_SIZE=300M sets the parsed MAX_UPLOAD_SIZE_BYTES (300 × 1048576); expected "314572800", got:\n'
+        + JSON.stringify(bytes),
+    );
+    const bodySize = await envOf(c, 'NGINX_CLIENT_MAX_BODY_SIZE');
+    assert.equal(
+      bodySize,
+      '300M',
+      'docs/migration/2026-11-17-environment-pipeline.md › "What Changed": a *.env.sh input reaches the derived variables — the derived NGINX_CLIENT_MAX_BODY_SIZE (the variable that sets client_max_body_size, docs/nginx.md › "Configuration via Environment Variables") follows the exported MAX_UPLOAD_SIZE=300M; expected "300M", got:\n'
+        + JSON.stringify(bodySize),
     );
 
     assertWarningSet(await bootLog(c), []);

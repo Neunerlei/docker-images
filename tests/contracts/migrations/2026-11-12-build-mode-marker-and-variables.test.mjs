@@ -3,6 +3,8 @@
 // Tests: an image built with init-build-env refuses to boot with the documented error
 // Tests: an image built with init-build-env --allow-boot boots with no deprecation warning
 // Tests: the legacy build-mode invocation warns, stays bootable, and keeps the variables for later RUN steps
+// Tests: work-data changes of a later RUN step survive boots after init-build-env --allow-boot
+// Tests: repeated build-mode runs in one stage keep working and --allow-boot removes an earlier refusal marker
 
 // Migration contract for the build mode marker and variables (2026-11-12).
 //
@@ -60,6 +62,9 @@ const ABORT_PHRASE = "Error: this image ran 'init-build-env' (build mode) during
 const WARNING_PHRASE_INVOCATION = 'Warning: build mode was invoked by running the entrypoint without a command.';
 const WARNING_PHRASE_DEPRECATED = "Warning: this is deprecated and will fail in a future release. Use the 'init-build-env' command instead.";
 const GUIDE_URL = 'https://github.com/Neunerlei/docker-images/blob/main/docs/migration/2026-11-12-build-mode-marker-and-variables.md';
+// The refusal marker, from the guide's "What Changed" ("writes a marker file,
+// /container/build-mode.marker, into the image").
+const REFUSAL_MARKER = '/container/build-mode.marker';
 
 test('an image built with init-build-env refuses to boot with the documented error', async (t) => {
   const image = targetOrSkip(t, 'node-nginx');
@@ -183,4 +188,98 @@ test('the legacy build-mode invocation warns, stays bootable, and keeps the vari
       `expected ${JSON.stringify(GUIDE_URL)} in the run output, got:\n${run.stdout.slice(0, 2000)}\n--- stderr:\n${run.stderr.slice(0, 2000)}`,
     ].join(' '),
   );
+});
+
+test('work-data changes of a later RUN step survive boots after init-build-env --allow-boot', async (t) => {
+  const image = targetOrSkip(t, 'node-nginx');
+  if (image === null) return;
+  // The consumer setup the guide's "Who Is Affected" section describes: build
+  // mode with the opt-out flag, then a later RUN step that writes into the
+  // work data (/container/work/data). "Writes into the work data ... made by
+  // RUN steps after the build-mode run survive boots, because the run syncs
+  // the work data back into the pristine staging area and restores the
+  // build-time symlink" — the boot resets the work data from the staging
+  // area, and the staging area carries the build-time write.
+  const buildMarker = '/container/work/data/nl-build-mode-survival-marker.txt';
+  const consumer = await buildConsumerImage({
+    base: image,
+    slug: 'build-mode-work-data-survival',
+    label: suiteLabel(),
+    dockerfile: [
+      `FROM ${image}`,
+      'RUN init-build-env --allow-boot',
+      `RUN printf build-time-write > ${buildMarker}`,
+      '',
+    ].join('\n'),
+  });
+  const c = await startDetached({ image: consumer, name: 'build-mode-work-data' });
+  try {
+    // The image boots (not refused): reaching readiness is the proof.
+    await waitUntilReady(c);
+    const marker = await exec(c, ['bash', '-c', `cat ${buildMarker}; echo`]);
+    assert.equal(
+      marker.exitCode,
+      0,
+      'migration guide 2026-11-12-build-mode-marker-and-variables.md "Who Is Affected": the work-data file the later RUN step wrote must exist in the booted container; '
+        + `expected cat to succeed (exit 0), got exit code ${marker.exitCode}${marker.stderr.trim() === '' ? '' : ` (stderr: ${marker.stderr.trim()})`}`,
+    );
+    assert.equal(
+      marker.stdout,
+      'build-time-write\n',
+      [
+        'migration guide 2026-11-12-build-mode-marker-and-variables.md "Who Is Affected": writes into the work data (/container/work/data) made by RUN steps after the build-mode run survive boots.',
+        'expected the build-time content "build-time-write" in the booted container, got:',
+        JSON.stringify(marker.stdout),
+      ].join(' '),
+    );
+    // The boot carries no marker refusal and no deprecation warning: the
+    // guide promises a clean boot for --allow-boot images — [].
+    assertWarningSet(await bootLog(c), []);
+  } finally {
+    await remove(c);
+  }
+});
+
+test('repeated build-mode runs in one stage keep working and --allow-boot removes an earlier refusal marker', async (t) => {
+  const image = targetOrSkip(t, 'node-nginx');
+  if (image === null) return;
+  // The guide's "Notes": "Running init-build-env (with or without
+  // --allow-boot) multiple times in the same stage keeps working; the marker
+  // is simply rewritten or stays absent." The consumer image runs plain
+  // build mode first (the marker is written), a later RUN step, then
+  // init-build-env --allow-boot — the build succeeding is the first half of
+  // the promise (buildConsumerImage fails the test when a RUN fails).
+  const consumer = await buildConsumerImage({
+    base: image,
+    slug: 'build-mode-repeated-runs',
+    label: suiteLabel(),
+    dockerfile: [
+      `FROM ${image}`,
+      'RUN init-build-env',
+      'RUN printf between-runs > /container/work/data/nl-between-runs.txt',
+      'RUN init-build-env --allow-boot',
+      '',
+    ].join('\n'),
+  });
+  // The second half: the image boots — the refusal marker of the first run is
+  // gone (an image with the marker aborts with exit 1 before the entrypoint
+  // changes anything, per "What Changed").
+  const c = await startDetached({ image: consumer, name: 'build-mode-repeated' });
+  try {
+    await waitUntilReady(c);
+    const marker = await exec(c, ['bash', '-c', `test -e ${REFUSAL_MARKER}; echo "exit=$?"`]);
+    assert.equal(
+      marker.stdout.trim(),
+      'exit=1',
+      [
+        `migration guide 2026-11-12-build-mode-marker-and-variables.md "Notes": repeated build-mode runs in one stage keep working, and the --allow-boot run leaves no refusal marker (the marker "is simply rewritten or stays absent").`,
+        `expected test -e ${REFUSAL_MARKER} to fail in the booted image (exit=1, the marker of the plain run is gone), got:\n${marker.stdout.trim()}`,
+      ].join(' '),
+    );
+    // The boot carries no deprecation warning: the last build-mode run of the
+    // stage was an --allow-boot run, which the guide promises warning-free — [].
+    assertWarningSet(await bootLog(c), []);
+  } finally {
+    await remove(c);
+  }
 });

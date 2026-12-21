@@ -238,7 +238,7 @@ The safety criterion, the shutdown ladder and the multi-process example live in 
 
 ### Automatic Container Restart on Fatal Failures
 
-All services run under Supervisor; a process reaching `FATAL` exits the whole container so a dead worker never hides inside a healthy-looking container.
+All services run under Supervisor; a process reaching `FATAL` exits the whole container with exit code `70` so a dead worker never hides inside a healthy-looking container.
 
 See [Supervisor and Fatal Failures](./common.md#supervisor-and-fatal-failures) in the shared documentation for the full explanation.
 

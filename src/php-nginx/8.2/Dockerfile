@@ -99,4 +99,10 @@ RUN rm -rf /usr/local/etc/php-fpm.d/zz-docker.conf
 EXPOSE 80
 
 ENTRYPOINT ["/container/entrypoint/entrypoint.sh"]
-CMD ["supervisord", "-c", "/etc/supervisor/supervisord.conf"]
+
+# tini (a default dependency, installed by the installer) becomes PID 1: it
+# reaps orphaned processes and forwards the stop signals to supervisord.
+# run-supervisor starts supervisord and owns the container exit code — 70
+# after a fatal program failure (see docs/common.md, "Supervisor and Fatal
+# Failures").
+CMD ["tini", "-g", "--", "/container/bin/run-supervisor"]

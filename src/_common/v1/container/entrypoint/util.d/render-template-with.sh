@@ -27,5 +27,21 @@ render_template_with() {
       exit 1
   fi
 
-  echo "$(render_template_string_with "$vars_to_substitute" "$template_file")" > "$output_file"
+  # Render into a variable first, and check the substitution's exit status
+  # before anything is written: the engine aborts with exit 1 when the template
+  # contains a [[DEBUG_VARS]] marker (dump printed to stderr) or is missing.
+  # Inside the former `echo "$(render_template_string_with …)"` that exit only
+  # ended the command substitution — the caller wrote an empty file and
+  # returned 0, so a debug-marker boot continued instead of stopping. A failed
+  # render now writes no output file and ends this function — and with it the
+  # whole boot (every caller runs directly in the entrypoint process) — with
+  # the engine's exit code.
+  local rendered
+  local render_status=0
+  rendered=$(render_template_string_with "$vars_to_substitute" "$template_file") || render_status=$?
+  if [ "$render_status" -ne 0 ]; then
+      exit "$render_status"
+  fi
+
+  printf '%s\n' "$rendered" > "$output_file"
 }

@@ -68,7 +68,7 @@ Dev-only: with `ENVIRONMENT=development` and `/container/custom` mounted, step 0
 | `NGINX_PROXY_CONNECT_TIMEOUT` | `5s` | Backend connect timeout (php-nginx: `fastcgi_connect_timeout`). |
 | `NGINX_PROXY_READ_TIMEOUT` | `60s` | Response read timeout (php-nginx: `fastcgi_read_timeout`). |
 | `NGINX_PROXY_SEND_TIMEOUT` | `60s` | Request send timeout (php-nginx: `fastcgi_send_timeout`). |
-| `NGINX_KEEPALIVE_TIMEOUT` | (calculated) | Derived from the other timeouts if unset. |
+| `NGINX_KEEPALIVE_TIMEOUT` | (calculated) | If omitted, the value is the sum of the proxy connect, send and read timeouts, in seconds. |
 | `NGINX_RESOLVER` | auto-detected | DNS servers for dynamic upstream names (see [NGINX DNS resolution](#nginx-dns-resolution)); detected from `/etc/resolv.conf` each boot, fallback `127.0.0.11`. Space-separated list = multiple servers. |
 | `NGINX_RESOLVER_VALID_TIMEOUT` | `30s` | `valid=` cache TTL for resolved addresses. |
 | `NGINX_RESOLVER_TIMEOUT` | `5s` | DNS query timeout (`resolver_timeout`). |
@@ -86,7 +86,7 @@ Multiple services behind one reverse proxy compose their public URL from:
 - `DOCKER_SERVICE_PATH` — this service's sub-path (`/api/`)
 - `DOCKER_SERVICE_ABS_PATH` (read-only) — both combined
 
-Outer proxy routes on `SERVICE_PATH`; application code generates links with `SERVICE_ABS_PATH`. Example: project at `/project-alpha`, API at `/api` → `DOCKER_PROJECT_PATH=/project-alpha`, `DOCKER_SERVICE_PATH=/api` → `ABS_PATH=/project-alpha/api/`.
+Outer proxy routes on `SERVICE_PATH`; application code generates links with `SERVICE_ABS_PATH`. Example: project at `/project-alpha`, API at `/api` → `DOCKER_PROJECT_PATH=/project-alpha`, `DOCKER_SERVICE_PATH=/api` → `ABS_PATH=/project-alpha/api`.
 
 ## HTTPS / SSL termination
 
@@ -109,7 +109,7 @@ custom/
 ├── env/            # *.env / *.env.sh variable declarations (loaded before services)
 ├── nginx/          # server-level snippets → /etc/nginx/snippets/…
 │   ├── global/     # http-level snippets
-│   ├── location/   # root-location snippets (web/static mode)
+│   ├── location/   # root-location snippets (runtime images, web mode)
 │   └── proxy/      # nginx image only: per-service snippets in proxy mode
 ├── certs/          # cert.pem + key.pem
 ├── entrypoint/     # startup hook scripts
@@ -192,7 +192,7 @@ All services run under Supervisor. Apply changed configs without a container res
 docker exec my-container reload-supervisor   # supervisorctl restart all
 ```
 
-A process failing to start 3 times in quick succession is marked `FATAL`. A Supervisor eventlistener then exits the whole container — a dead worker can never hide inside a healthy-looking container. Combine with `restart: unless-stopped` for self-healing; in dev (no restart policy) the visible stop surfaces the failure immediately.
+A process failing to start 3 times in quick succession is marked `FATAL`. A Supervisor eventlistener then exits the whole container with exit code `70` — a dead worker can never hide inside a healthy-looking container. `tini` is PID 1 (it reaps orphans and forwards stop signals) and `container/bin/run-supervisor` starts supervisord and owns the exit code; a clean `docker stop` still exits `0`. Combine with `restart: unless-stopped` for self-healing; in dev (no restart policy) the visible stop surfaces the failure immediately.
 
 Graceful worker shutdown: `*_WORKER_STOP_WAIT_SECS` only takes effect if Docker waits longer than it. Raise `stop_grace_period` above it:
 
@@ -234,7 +234,7 @@ Hooks can target the build phase only: `01-migrations.mode-build.sh`.
 
 ## Utility commands
 
-Anything in `$CONTAINER_BIN_DIR` (`/container/bin`, prepended to `PATH`) is callable as a shell command — works on read-only filesystems, no Dockerfile changes. kebab-case names, no extension. Ships `reload-supervisor`, `supervisor-crash-on-fatal`, `limit-worker-lifetime` (worker recycling, see [Supervisor & fatal failures](#supervisor--fatal-failures)); images add their own (see references).
+Anything in `$CONTAINER_BIN_DIR` (`/container/bin`, prepended to `PATH`) is callable as a shell command — works on read-only filesystems, no Dockerfile changes. kebab-case names, no extension. Ships `reload-supervisor`, `supervisor-crash-on-fatal`, `run-supervisor` (the container command `tini` runs — starts supervisord and owns the exit code, not meant for direct calls), `limit-worker-lifetime` (worker recycling, see [Supervisor & fatal failures](#supervisor--fatal-failures)); images add their own (see references).
 
 ## Migration notes (behavior changes)
 
@@ -262,9 +262,9 @@ Changes that will probably affect some users are documented in `docs/migration/`
 Changes that should normally not affect a project that is not doing something really special — unlike the [migration notes](#migration-notes-behavior-changes), which will probably affect some users and therefore come with a period. Documented in `docs/breaking-changes/` (one dated file per change: what changed, who is affected, how to fix it). When a project's build breaks after a rebuild, check here first:
 
 - **2026-12-16 — node-nginx on the slim base** (`docs/breaking-changes/2026-12-16-node-nginx-slim-base.md`):
-  - node-nginx is built on `node:<version>-<codename>-slim` (≈ 0.7 GB instead of ≈ 1.6 GB). No compiler toolchain (gcc, g++, make, dev headers), no imagemagick, mercurial, subversion, `ps` (procps) or `gpg` (gnupg). Still there: node, npm, npx, corepack, yarn, pnpm, nginx, supervisor, git, curl, wget, openssl, openssh-client, less, python3. An install that has to compile a native addon (no prebuilt binary) fails in node-gyp — add `build-essential` in the stage that compiles; add other tools the same way.
+  - node-nginx is built on `node:<version>-<codename>-slim` (≈ 0.7 GB instead of ≈ 1.6 GB). No compiler toolchain (gcc, g++, make, dev headers), no imagemagick, mercurial, subversion, `ps` (procps) or `gpg` (gnupg). Still there: node, npm, npx, corepack, yarn, pnpm, nginx, supervisor, git, curl, wget, openssl, openssh-client, less, patch, python3. An install that has to compile a native addon (no prebuilt binary) fails in node-gyp — add `build-essential` in the stage that compiles; add other tools the same way.
 - **2026-12-16 — apt packages without recommends** (`docs/breaking-changes/2026-12-16-apt-install-without-recommends.md`):
-  - Images are installed with `--no-install-recommends`: they contain only the packages they list plus hard dependencies. php-nginx loses `mesa-vulkan-drivers`, every image loses `patch` and `xauth`; `less` stays (explicit default). python-nginx keeps its C/C++ toolchain for now — deprecated, see the [migration note](#migration-notes-behavior-changes).
+  - Images are installed with `--no-install-recommends`: they contain only the packages they list plus hard dependencies. php-nginx loses `mesa-vulkan-drivers`, every image loses `xauth`; `patch` and `less` stay (explicit defaults). python-nginx keeps its C/C++ toolchain for now — deprecated, see the [migration note](#migration-notes-behavior-changes).
 - **2026-12-16 — php-nginx without the WebP tools** (`docs/breaking-changes/2026-12-16-php-nginx-without-webp-tools.md`):
   - php-nginx no longer preinstalls the `webp` command-line tools (`cwebp`, `dwebp`, `webpmux`, …) — they dragged ≈ 280 MB of OpenGL/Mesa/LLVM dependencies into the image. gd keeps WebP support (`libwebp-dev` stays). A project that calls the tools installs `webp` in its own base stage.
 
@@ -275,7 +275,7 @@ Changes that should normally not affect a project that is not doing something re
 The skill documents how to *use* the images. Repo-internal information stays out of the skill and lives in the human-facing docs:
 
 - Architecture and extension guides — the layered model (`src/_common/v1/`, the per-image-type `_common`, version layers), installer/template registries, Dockerfile patterns, the automated build engine, adding a new base image: `docs/contributing.md`.
-- The three-tier test suite (unit, golden, integration) — tiers, flags (`--only-image`, `--image <name>=<ref>`, `--label`, `--no-cache`), scenario anatomy, CI wiring: `docs/test.md`.
+- Testing — the repo ships a test suite under `tests/`; a behaviour change comes with its contract; `tests/README.md` is the entry point (short version in the Testing section of `docs/contributing.md`).
 
 Image behavior is mirrored between this skill and `docs/common.md` + `docs/<image>.md`; when image behavior changes, update both. Behavior changes across releases are listed under [Migration notes](#migration-notes-behavior-changes) and [Breaking changes](#breaking-changes) above.
 

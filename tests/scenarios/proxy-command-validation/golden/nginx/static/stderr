@@ -1,3 +1,0 @@
-Directory '/container/custom/env' does not exist. Skipping.
-Directory '/container/custom/env' does not exist. Skipping.
-[ENTRYPOINT] Error: PROXY_APP_PORT is not set, but PROXY_APP_COMMAND is set — without a port nginx would proxy to port 80, which is nginx itself. Exiting...

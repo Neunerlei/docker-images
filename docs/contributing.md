@@ -69,7 +69,7 @@ COPY --chown=www-data:www-data --chmod=u=rwX,go=rX --from=image-common src /var/
 COPY --chown=www-data:www-data --chmod=u=rwX,go=rX container /container
 ```
 
--   `image-common` points at `src/<image>/_common` (`src/<image>/<type>/_common` for typed images) — the exact counterpart of the `common` context, which points at `src/_common`. The release pipeline and `tests/lib/build-image.sh` pass it automatically whenever that directory exists, and never for image types without one (docker refuses a named context whose directory is missing).
+-   `image-common` points at `src/<image>/_common` (`src/<image>/<type>/_common` for typed images) — the exact counterpart of the `common` context, which points at `src/_common`. The release pipeline passes it automatically whenever that directory exists, and never for image types without one (docker refuses a named context whose directory is missing).
 -   The overlay **adds and replaces files, it never removes one**: a version that must not ship a shared file deletes it with an explicit `RUN rm` below the `COPY` lines.
 -   A Dockerfile lists a `COPY` line only for the trees its version directory actually has (`container/`, `src/`): `COPY` fails on a tree that does not exist, so a leftover line cannot ship a silently empty overlay.
 -   A new version directory starts as a copy of the previous version's `Dockerfile` alone. Add a file under `<version>/container/...` or `<version>/src/...` — at the same relative path as the shared file it replaces — only where the version really differs, together with the `COPY` line for that tree.
@@ -292,7 +292,7 @@ Rules for files in `legacy.d`:
 - **Function names start with `legacy_`** and are referenced nowhere outside the layer's file and its call sites.
 - **When a layer expires** (the date in its compat-notice): delete the file, delete the call site(s), and note the removal in the migration guide.
 
-A layer can also be the boot half of a mechanism that starts at build time — see the note below the table. What all layers share: they are dated, they are documented in the guide of the same name, and they are covered by a scenario's `legacy-layer=` tag (checked by the unit tier's mapping check).
+A layer can also be the boot half of a mechanism that starts at build time — see the note below the table. What all layers share: they are dated, they are documented in the guide of the same name, and every layer and every guide has one migration contract, registered in the coverage ledger (`tests/contracts/migrations/registry.mjs`) — a layer cannot land without its contract.
 
 Current layers:
 
@@ -694,34 +694,34 @@ Use `--build-context` to share common files without bloating individual contexts
 docker build --build-context common=../../_common -t my-image .
 
 # Image types with a shared layer additionally get it as a second context
-# (the release tooling and the test suite pass it automatically):
+# (the release tooling passes it automatically):
 docker build --build-context common=../../_common --build-context image-common=../_common -t my-image .
 ```
 
-## Test Suite (tests/)
+## Testing
 
-The repository ships a three-tier test suite under top-level `tests/` — unit, golden and integration, bash and [bats-core](https://github.com/bats-core/bats-core) end to end, no heavier framework. It runs on any machine with Docker and in CI as a pull-request guard. The suite never modifies image sources to make things testable: everything it observes is reachable through env vars, mounts and `docker run`.
+The repo ships a test suite under [`tests/`](../tests/README.md). One entry point, run from the repository root:
 
-> **Full documentation:** how the suite works — the capture pipeline, the scenario key reference, the golden policy, the unit and integration mechanics, CI wiring — is documented once in [The test suite](./test.md). This section stays a summary.
-
-```bash
-tests/run.sh unit            # Tier 1: bats INSIDE each image (one throwaway
-                             # container per image; sources the real util.d/
-                             # and legacy.d/ files; also runs the legacy-layer
-                             # mapping check)
-tests/run.sh golden          # Tier 2: re-capture every scenario and diff
-                             # against the recorded goldens (--update re-records,
-                             # only AFTER reviewing a diff)
-tests/run.sh integration     # Tier 3: scenarios' expect.bats on the host,
-                             # asserting live container behavior
-tests/run.sh all             # the three tiers in order
+```sh
+node tests/run.mjs
 ```
 
-Useful flags (before the subcommand): `--only-image <name>`, `--image <name>=<ref>` (use a pre-built tag while iterating), `--label <name>`, `--no-cache` (full rebuild without layer reuse). Test images always live under `nl-test/*` — never `neunerlei/*`: a local `neunerlei/nginx` tag would shadow the registry image for every other project on the machine.
+It builds the four images under test (`nginx`, `node-nginx`, `python-nginx`, `php-nginx`), runs the unit tier and every contract, and prints one summary. Exit codes: `0` every selected test passes, `1` at least one failed, `2` setup error. The options for day-to-day work: `--build <name>` restricts the run to one build, `--only <pattern>` runs the contracts whose path, file name, or test name contains the pattern, and `--keep` keeps the containers of failed contracts for inspection.
 
-CI: one thin `tests-<image>.yml` caller per image triggers the reusable `tests-engine.yml` on pull requests only. Adding one for a new image: copy a caller, adjust its `with:` block, and add the image to `SUITE_IMAGES` in `tests/run.sh` and the source-image table in `tests/lib/build-image.sh`. The legacy `src/php/` images are out of scope (deprecated, do not use `_common`) and have no test workflow.
+A red contract is a disagreement between the image and its documentation: the failure names the contract, the expected value, the actual value, and one re-run command. If image and documentation disagree, the contract stays red until a human decides which side is wrong — never relax a contract to make it green.
 
-## Testing and Debugging
+Contracts come in three kinds: **baseline contracts** (one per build; the documented boot promises of a default boot), **migration contracts** (one per `legacy.d` layer, migration guide, and breaking-change note; the coverage ledger asserts the mapping), and **feature contracts** (one per documented behaviour of the shared runtime or of one image). A behaviour change ships with its documentation and its contract: write the guide or note first, then the contract that proves it (see [Documenting Behavior Changes](#documenting-behavior-changes)).
+
+The unit tier runs the bats files of `tests/unit/` inside a throwaway image and covers the shipped bash libraries: the pure functions of `util.d/`, `common-env.sh`, the pure functions of the `legacy.d/` layers, and the per-image `image-env.sh`. It runs as part of every build's run; there is no separate flag.
+
+When to update `tests/`:
+
+-   A new documented behaviour gets a contract — a feature contract for a behaviour of the docs, a migration contract for a layer, guide, or note.
+-   A change to a stable suite surface (commands, layout, helpers, the contract anatomy) updates `tests/README.md` in the same change.
+
+Everything else — writing contracts and unit tests in detail, the compare mode and discovery diff, the warning set, testing against a downstream project — is documented in [tests/README.md](../tests/README.md).
+
+## Debugging
 
 ### Debugging Templates
 
@@ -737,6 +737,7 @@ server_name ${NGINX_SERVER_NAME};
 
 -   **The Bash Wrapper (`installer.sh`):** A wrapper script in `/bin/bash` is installed to automatically `source /etc/container-vars.sh`. This ensures that variables exported by `step.d/050-export-vars.sh` are available in `docker exec` sessions. Do not remove this "black magic."
 -   **Docker Build Cache:** The `Dockerfile` uses a single `RUN --mount` to copy the `_common` files. This means any change in `_common` will invalidate this layer. This is an intentional trade-off for simplicity. The `installer.sh` step is separate and will remain cached unless it changes.
+-   **PID 1:** `tini` is PID 1 of every image (installed by the installer as a default dependency); the container command `container/bin/run-supervisor` starts supervisord and owns the container exit code — `70` after a fatal program failure.
 
 ### File Discovery
 

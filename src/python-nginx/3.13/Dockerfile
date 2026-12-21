@@ -32,6 +32,7 @@ RUN --mount=type=cache,id=apt-cache,target=/var/cache/apt,sharing=locked \
       --add-dependency "python3-venv" \
       --add-dependency "net-tools" \
       --exec-after-dependencies "python3 -m venv /opt/venv" \
+      --exec-after-dependencies "/opt/venv/bin/pip install --no-cache-dir --upgrade pip" \
       --user-owned-dir "/opt/venv" \
       --env-wrap "/opt/venv/bin/python" \
       --env-wrap "/opt/venv/bin/pip" \
@@ -69,14 +70,28 @@ COPY --chown=www-data:www-data --chmod=u=rwX,go=rX src /var/www/html
 # Creating a symlink to the global venv, so it is easily accessible when writing commands.
 RUN ln -s /opt/venv /var/www/venv
 
-# Ensure we are using the latest pip in the virtual environment before installing dependencies.
-# This ensures we have the latest features and security fixes from pip when installing our project dependencies.
-RUN pip install --no-cache-dir --upgrade pip
-# Install Python dependencies from our requirements.txt into the virtual environment.
+# The pip upgrade runs inside the installer above (the second
+# --exec-after-dependencies): the installer executes the post-dependency
+# commands after the venv creation and BEFORE it generates the script wrappers
+# (--env-wrap / --www-data-wrap). pip's self-upgrade overwrites its own
+# console script at /opt/venv/bin/pip — run as a separate RUN here it would
+# replace the generated wrapper (and its www-data switch) with a plain console
+# script, so the upgrade has to happen before the wrapper step. The absolute
+# path is required because /opt/venv/bin is not on the installer's PATH.
+# Install Python dependencies from our requirements.txt into the virtual
+# environment. This RUN stays after the COPY above because the installer
+# already ran when requirements.txt enters the image; pip resolves through the
+# generated wrapper, so the install runs as www-data.
 RUN pip install --no-cache-dir -r requirements.txt
 
 SHELL ["/bin/bash", "-c"]
 EXPOSE 80
 
 ENTRYPOINT ["/container/entrypoint/entrypoint.sh"]
-CMD ["supervisord", "-c", "/etc/supervisor/supervisord.conf"]
+
+# tini (a default dependency, installed by the installer) becomes PID 1: it
+# reaps orphaned processes and forwards the stop signals to supervisord.
+# run-supervisor starts supervisord and owns the container exit code — 70
+# after a fatal program failure (see docs/common.md, "Supervisor and Fatal
+# Failures").
+CMD ["tini", "-g", "--", "/container/bin/run-supervisor"]

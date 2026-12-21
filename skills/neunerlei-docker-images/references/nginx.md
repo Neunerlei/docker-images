@@ -49,7 +49,7 @@ Backends are addressed via `proxy_pass $upstream` (dynamic name) → resolution 
 
 - Any `PROXY_*_COMMAND` in the container environment selects proxy mode, exactly like `PROXY_*_CONTAINER` — the mode is decided from the container environment only, before `custom/env/*` loads: a command arriving only through an env file does not switch the image into proxy mode, and outside proxy mode it has no effect (no defaults, no validation, no program); in a container already in proxy mode via another proxy variable in its environment, it is supervised like any proxy variable from an env file.
 - `PROXY_<KEY>_PORT` is required then: an empty port aborts the boot with an error naming both variables (nginx would otherwise proxy to port 80, which is nginx itself). nginx talks to the backend at `<PROXY_<KEY>_CONTAINER>:<port>` — `127.0.0.1:<port>` unless `PROXY_<KEY>_CONTAINER` is set.
-- `PROXY_<KEY>_STOP_WAIT_SECS` (default `10`) is the supervisor `stopwaitsecs` — plain integer without leading zeros, anything else aborts the boot with a named error. Raise `stop_grace_period` above it, or Docker SIGKILLs the container first.
+- `PROXY_<KEY>_STOP_WAIT_SECS` (default `10`) is the supervisor `stopwaitsecs` — plain integer without leading zeros, anything else aborts the boot with a named error (exit 1). Raise `stop_grace_period` above it, or Docker SIGKILLs the container first.
 - Two more boot-time checks abort the boot (exit 1, named error): command keys that differ only in case (`PROXY_APP_COMMAND` and `PROXY_App_COMMAND` — both would become the program `proxy-app`) and a command containing a line break (the program file is rendered line by line).
 - A `%` in the command passes through literally (the image escapes it to `%%` for supervisor's `%(name)s` interpolation) — `date +%s` works as written.
 - The command is used exactly as written — the only change the image makes is the `%` escape for supervisor (see above); no `${VAR}` is replaced at boot. Supervisor starts it without a shell (through `gosu`), so `${VAR}`, pipes and glob patterns are not expanded either — a command needing shell features is wrapped in `sh -c '...'`, which then expands at run time using the container's environment.
@@ -91,7 +91,7 @@ Beyond the shared dirs (`env/`, `certs/`, `entrypoint/`, `errorPage.html/json`):
 |---|---|---|
 | `nginx/` | server block | Server-level snippets → `/etc/nginx/snippets/custom.d/`. |
 | `nginx/global/` | `http` block | Global rules, headers, `map` blocks. |
-| `nginx/location/` | root `location` block (static mode) | Cannot override `try_files` — use `NGINX_TRY_FILES`. |
+| `nginx/location/` | **not included** on this image | Root-location snippets are a feature of the runtime images (`php-nginx`, `node-nginx`, `python-nginx`): the nginx static-mode template has no root `location` block to include them. The snippets still render to `/etc/nginx/snippets/location.d/`. |
 | `nginx/proxy/` | per-service `location` block (proxy mode) | Filename = lowercase service key + `.` + any name: `api.cache.conf` targets `PROXY_API_*` (the dot is the key boundary — `api` and `api_v2` don't collide); markers allowed: `api.prod-or-env-staging.https.conf`; bare `api.conf` works for backward compat. |
 
 Example per-service snippet:

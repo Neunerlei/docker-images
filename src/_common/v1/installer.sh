@@ -19,7 +19,10 @@ set -e
 #   1. Parses all flags (both built-in defaults and caller-provided overrides)
 #   2. Generates a template manifest for the entrypoint's runtime templating
 #   3. Copies the common container scaffolding into /container/
-#   4. Installs system packages via apt
+#   4. Installs system packages via apt — including tini, which is PID 1 of
+#      every image: the Dockerfiles run "tini -g -- run-supervisor" as the
+#      container command, so run-supervisor (container/bin/run-supervisor)
+#      owns the container exit code — 70 after a fatal program failure
 #   5. Executes post-dependency commands (--exec-after-dependencies)
 #   6. Generates executable wrappers (--env-wrap, --www-data-wrap)
 #
@@ -32,7 +35,7 @@ set -e
 #     Registers a system package to be installed via apt. Duplicates are
 #     silently ignored. The installer ships with a set of default packages
 #     (bash, nginx, curl, ca-certificates, openssl, openssh-client, git, less,
-#     nano, supervisor, gosu, zip, unzip, 7zip) that are always installed
+#     nano, supervisor, tini, gosu, zip, unzip, 7zip) that are always installed
 #     unless explicitly removed.
 #
 #     Packages are installed WITHOUT their recommended packages
@@ -262,8 +265,19 @@ declare -a default_flags=(
     # installed without recommends — without less, "git log" prints nothing
     # in a terminal.
     "--add-dependency" "less"
+    # git only RECOMMENDS patch too. Measured on 2026-12-18: php-nginx ships
+    # it with its base image and python-nginx keeps it through build-essential's
+    # hard dependency dpkg-dev, so the explicit default makes all four images
+    # consistent; less is the precedent.
+    "--add-dependency" "patch"
     "--add-dependency" "nano"
     "--add-dependency" "supervisor"
+    # PID 1 of every image: the Dockerfiles run "tini -g --
+    # /container/bin/run-supervisor" as the container command, so tini reaps
+    # orphaned processes and forwards stop signals to supervisord, and
+    # run-supervisor owns the container exit code (70 after a fatal program
+    # failure). Debian package, ~30 KB.
+    "--add-dependency" "tini"
     "--add-dependency" "gosu"
     "--add-dependency" "zip"
     "--add-dependency" "unzip"

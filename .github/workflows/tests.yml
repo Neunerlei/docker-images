@@ -1,0 +1,179 @@
+# The CI workflow of the test suite under tests/
+# (plan: ideas/test-refactor/plan/, "4.7 CI").
+#
+# It does not gate publishing, and it is not called by the publish pipeline;
+# the publish pipeline does not call the suite. The workflow never builds
+# neunerlei/-tagged images and never pushes anything.
+name: Tests
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - '.github/workflows/tests.yml'
+      - '.github/actions/**'
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - '.github/workflows/tests.yml'
+      - '.github/actions/**'
+
+# The workflow runs with read-only permissions: the suite never pushes and
+# needs no token beyond checking out the repository.
+permissions:
+  contents: read
+
+# One run per ref; a new run cancels the previous one. The suite writes
+# nothing shared, so cancellation is safe.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The lint job runs before the build jobs and blocks them. Both tools run
+  # from pinned container images; the host needs nothing.
+  #
+  # Image pins, resolved on 2026-12-18 with:
+  #   docker image inspect <image> --format '{{index .RepoDigests 0}}'
+  #   koalaman/shellcheck:v0.11.0 = sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+  #   rhysd/actionlint:1.7.12     = sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    # The lint job pulls two images and runs four quick steps; ten minutes is
+    # generous.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # The lint images are pulled from Docker Hub; anonymous pulls from
+      # shared runner addresses hit the rate limit.
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      # Gate: every shell file under tests/ (*.sh, *.bash, *.bats). The gate
+      # must stay green while tests/ has no shell files yet (the bash unit
+      # tests of phase 2b arrive later).
+      - name: shellcheck (tests/, gate)
+        run: |
+          mapfile -t files < <(find tests -type f \( -name '*.sh' -o -name '*.bash' -o -name '*.bats' \) | sort)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No shell files under tests/ yet - nothing for shellcheck to check."
+            exit 0
+          fi
+          docker run --rm -v "$PWD:/mnt" -w /mnt \
+            koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d \
+            "${files[@]}"
+
+      # Gate: this suite's own workflow file. actionlint cannot check
+      # composite action metadata (.github/actions/*/action.yml): it parses
+      # such files as workflows and fails on their shape (verified with
+      # 1.7.12), so that part of the planned scope stays with manual review.
+      - name: actionlint (tests.yml, gate)
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
+            .github/workflows/tests.yml
+
+      # Report-only: the other workflow files under .github/workflows/. As of
+      # 2026-12-18 five of them carry pre-existing actionlint findings (6
+      # findings across nginx.yml, node-nginx.yml, php-nginx.yml, php.yml and
+      # python-nginx.yml: the string-typed latest-tag input of the reusable
+      # build engine receiving 'true'/'false'). They are outside the test
+      # suite's scope and are not fixed here, so a directory-wide gate would
+      # be red from day one; this step lists them and stays green instead.
+      # Promote it to a gate (drop the `set +e`) once they are fixed.
+      - name: actionlint (other workflows, report-only)
+        run: |
+          shopt -s nullglob
+          rest=()
+          for file in .github/workflows/*.yml; do
+            if [ "$file" != ".github/workflows/tests.yml" ]; then
+              rest+=("$file")
+            fi
+          done
+          if [ "${#rest[@]}" -eq 0 ]; then
+            echo "No other workflow files - nothing for actionlint to report."
+            exit 0
+          fi
+          set +e
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
+            "${rest[@]}" | tee /tmp/actionlint-report.txt
+          set -e
+          problems=$(grep -cE '\.yml:[0-9]+:[0-9]+:' /tmp/actionlint-report.txt || true)
+          echo "actionlint reported ${problems} problem(s) in workflow files other than tests.yml (report-only)."
+
+      # Report-only (OQ1): findings are listed, the job stays green. Scope:
+      # the shell files of the four in-scope builds, i.e. the build contexts
+      # of the builds table (04-02-build-and-environment.md). src/php-nginx/8.6
+      # contributes no shell files; src/php-nginx/_common is its image-common
+      # named context. The legacy images under src/php/ are out of scope.
+      #
+      # Last measured 2026-12-18 at bd9b8eb, shellcheck v0.11.0, with the
+      # command below (task 1.3.1): 66 findings at warning level or above
+      # (16 error, 50 warning) in 27 of the 49 shell files. The same command
+      # at 4b92f21 gives the same numbers; the plan's earlier baseline
+      # (~68 findings in 35 of 49 files) did not reproduce with it.
+      - name: shellcheck (src/, report-only)
+        run: |
+          mapfile -t files < <(find \
+            src/_common src/nginx src/node-nginx \
+            src/php-nginx/8.6 src/php-nginx/_common \
+            src/python-nginx \
+            -type f \( -name '*.sh' -o -name '*.bash' \) | sort)
+          echo "shellcheck (report-only) over ${#files[@]} shell files of the four in-scope builds"
+          set +e
+          docker run --rm -v "$PWD:/mnt" -w /mnt \
+            koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d \
+            -S warning "${files[@]}" | tee /tmp/src-shellcheck-report.txt
+          set -e
+          findings=$(grep -cE '\((error|warning)\)' /tmp/src-shellcheck-report.txt || true)
+          files_with_findings=$(grep '^In ' /tmp/src-shellcheck-report.txt | sed -E 's/^In (.*) line [0-9]+:$/\1/' | sort -u | wc -l)
+          echo "shellcheck over src/ reported ${findings} findings at warning level or above in ${files_with_findings} files (report-only; whether src/ becomes a gate is OQ1)."
+
+  # One job per build, four jobs, from the builds table
+  # (04-02-build-and-environment.md).
+  test:
+    name: Test ${{ matrix.build }}
+    needs: lint
+    runs-on: ubuntu-latest
+    # The php-nginx build compiles its extensions when the layer cache misses
+    # (2m04s measured locally); thirty minutes bounds the whole job.
+    timeout-minutes: 30
+    strategy:
+      # The builds are independent; one failing build must not hide the
+      # results of the others.
+      fail-fast: false
+      matrix:
+        build: [nginx, node-nginx, python-nginx, php-nginx]
+    steps:
+      - uses: actions/checkout@v7
+
+      # Node 24, directly. The suite has no npm dependencies and no lockfile;
+      # the composite action .github/actions/setup-release-environment is not
+      # used because it runs npm ci for packages the suite does not use.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # Before any build or pull: the suite pulls the base images of the four
+      # builds from Docker Hub, and anonymous pulls from shared runner
+      # addresses hit the rate limit.
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Run the suite
+        env:
+          NL_TEST_LABEL: ${{ github.run_id }}
+        run: node tests/run.mjs --build ${{ matrix.build }} --parallel 2

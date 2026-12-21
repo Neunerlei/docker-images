@@ -37,6 +37,11 @@ for_each_filtered_file_in_dir() {
 
   echo "Processing files from ${read_dir}, matching '${pattern}'..." >&2
 
+  # -mindepth 1: find always prints the start directory itself, and with a
+  # "*" pattern the callback then tried to render that DIRECTORY as a template
+  # file — the old render-template_with swallowed the failure into an empty
+  # junk file; since the render failure is fatal (and always should have
+  # been), the start directory must not be offered as a template.
   while IFS= read -r -d '' file_path; do
     local filename
     filename=$(basename "${file_path}")
@@ -113,5 +118,5 @@ for_each_filtered_file_in_dir() {
     fi
     "$callback" "${file_path}" $additional_args
 
-  done < <(find "${read_dir}" -maxdepth 1 -name "${pattern}" -print0 | sort -z)
+  done < <(find "${read_dir}" -mindepth 1 -maxdepth 1 -name "${pattern}" -print0 | sort -z)
 }
